@@ -3,7 +3,9 @@ Full-history extraction from yfinance for every active ticker in config/universe
 
 WHAT THIS SCRIPT DOES, IN ORDER
   1. Reads config/universe.csv and keeps only the tickers marked active = TRUE.
-  2. Creates a new snapshot folder for this run inside data/raw/.
+  2. Prepares today's snapshot folder inside data/raw/ (one folder per UTC day).
+     If an earlier run of the same UTC day left a folder, it is deleted first, so the
+     folder only ever holds the files of the current run.
   3. For each ticker, one at a time:
        a. downloads its full daily price history from yfinance (at most 10 attempts),
        b. saves it immediately to the snapshot folder (one compressed file per ticker),
@@ -14,7 +16,8 @@ WHAT THIS SCRIPT DOES, IN ORDER
 
 WHAT THIS SCRIPT DOES NOT DO
   - Transform the data, build curated tables or calculate indicators.
-  - Delete old snapshots (that belongs to the future house-cleaning process).
+  - Delete snapshots of other days or any log file (that belongs to the future
+    house-cleaning process).
 
 HOW TO RUN (from the project root folder)
     python src/ingest/extract_full_snapshot.py
@@ -27,6 +30,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -295,35 +299,84 @@ def current_utc_time_as_text() -> str:
 
 
 # =============================================================================
+# STEP 2: PREPARE AN EMPTY SNAPSHOT FOLDER FOR TODAY
+# =============================================================================
+
+def clear_and_create_snapshot_folder(snapshot_folder: Path, run_logger: logging.Logger) -> None:
+    """
+    Makes sure today's snapshot folder exists and is EMPTY before any download starts.
+
+    If an earlier run of the same UTC day left a folder, it is deleted completely first
+    (permanent delete, no Recycle Bin). This keeps the folder, the manifest and
+    universe.csv always in line: no file from an earlier run can stay behind.
+
+    Safety guard: only a folder named 'snapshot_id=...' directly inside this dataset's
+    raw folder can be deleted. Any other path stops the script.
+
+    If Windows blocks the delete (for example a file open in another program), the
+    script stops with an error and downloads nothing, so old and new files never mix.
+    Log files are never touched here.
+    """
+    expected_parent_folder = (
+        raw_data_root_folder / f"source={data_source_name}" / f"dataset={dataset_name}"
+    ).resolve()
+
+    folder_is_a_snapshot_folder_of_this_dataset = (
+        snapshot_folder.resolve().parent == expected_parent_folder
+        and snapshot_folder.name.startswith("snapshot_id=")
+    )
+    if not folder_is_a_snapshot_folder_of_this_dataset:
+        raise ValueError(f"Refusing to clear a folder that is not a snapshot folder: {snapshot_folder}")
+
+    if snapshot_folder.exists():
+        run_logger.warning("Snapshot folder already exists for today, deleting it first: %s", snapshot_folder)
+        try:
+            shutil.rmtree(snapshot_folder)
+        except OSError as delete_error:
+            run_logger.error(
+                "Could not delete %s (%s: %s). Close any program using these files and run again. "
+                "Nothing was downloaded.",
+                snapshot_folder, type(delete_error).__name__, delete_error,
+            )
+            raise
+
+    snapshot_folder.mkdir(parents=True)
+
+
+# =============================================================================
 # MAIN FLOW
 # =============================================================================
 
 def main() -> None:
-    # Each run gets a unique id based on the UTC start time, e.g. 20261128T193005Z.
-    # Running twice on the same day therefore creates two separate snapshots.
+    # The snapshot id is the UTC date only, e.g. 20261128: one snapshot folder per UTC day.
+    # The run id is the UTC start date and time, e.g. 20261128T193005Z. It is used for the
+    # log file names, so a rerun on the same day never overwrites the logs of an earlier run.
     run_started_at_utc = datetime.now(timezone.utc)
-    snapshot_id = run_started_at_utc.strftime("%Y%m%dT%H%M%SZ")
+    snapshot_id = run_started_at_utc.strftime("%Y%m%d")
+    run_id = run_started_at_utc.strftime("%Y%m%dT%H%M%SZ")
 
-    # STEP 2: create the folders for this run.
     snapshot_folder = (
         raw_data_root_folder
         / f"source={data_source_name}"
         / f"dataset={dataset_name}"
         / f"snapshot_id={snapshot_id}"
     )
-    snapshot_folder.mkdir(parents=True, exist_ok=True)
     logs_folder.mkdir(parents=True, exist_ok=True)
 
     manifest_file_path = snapshot_folder / "_manifest.json"
-    run_log_file_path = logs_folder / f"extraction_run_{snapshot_id}.log"
-    failed_tickers_report_path = logs_folder / f"failed_tickers_{snapshot_id}.csv"
+    run_log_file_path = logs_folder / f"extraction_run_{run_id}.log"
+    failed_tickers_report_path = logs_folder / f"failed_tickers_{run_id}.csv"
 
     run_logger = create_run_logger(run_log_file_path)
-    run_logger.info("Snapshot %s started. Output folder: %s", snapshot_id, snapshot_folder)
+    run_logger.info("Run %s started for snapshot %s. Output folder: %s", run_id, snapshot_id, snapshot_folder)
 
-    # STEP 1: read the tickers.
+    # STEP 1: read the tickers. Done BEFORE clearing the snapshot folder, so a broken
+    # universe.csv stops the run without deleting today's existing snapshot.
     active_tickers = load_active_tickers_from_universe_csv(universe_csv_file_path)
     run_logger.info("%d active tickers read from %s", len(active_tickers), universe_csv_file_path)
+
+    # STEP 2: start from an empty snapshot folder for today (deletes an earlier run of the same day).
+    clear_and_create_snapshot_folder(snapshot_folder, run_logger)
 
     # The manifest is written right away with status IN_PROGRESS. If the script crashes
     # or is stopped, the snapshot stays IN_PROGRESS and is never treated as usable.
@@ -408,8 +461,8 @@ def main() -> None:
     write_json_file(snapshot_manifest, manifest_file_path)
 
     run_logger.info(
-        "Snapshot %s finished: %s (%d saved, %d failed). Failed tickers report: %s",
-        snapshot_id, snapshot_manifest["status"],
+        "Run %s finished, snapshot %s: %s (%d saved, %d failed). Failed tickers report: %s",
+        run_id, snapshot_id, snapshot_manifest["status"],
         snapshot_manifest["tickers_succeeded"], snapshot_manifest["tickers_failed"],
         failed_tickers_report_path,
     )
