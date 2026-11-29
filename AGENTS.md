@@ -4,6 +4,19 @@ This file is the single source of context for this project. It was written at th
 long planning conversation (26 to 29 Nov 2026) so that work can continue with an AI coding assistant with
 the same decisions, rules and history. **Keep it updated** whenever a decision changes.
 
+## 0. Mandatory reading order (for AI agents)
+
+1. **This file (`AGENTS.md`)**: working rules and current decisions.
+2. **[CONTEXT.md](CONTEXT.md), always, right after this file**: the detailed track history of
+   the project by phase (what was done, verified, corrected, and where we stopped). Reading
+   AGENTS.md without CONTEXT.md is not enough to continue the work.
+3. **[EVOLUTIONS.md](EVOLUTIONS.md)**: alternatives considered for the future (not decided).
+
+**If AGENTS.md and CONTEXT.md disagree:** this should not happen, because CONTEXT.md is a
+detailed snapshot of what AGENTS.md states. If it does, **say so explicitly to me** (quote
+both statements), follow AGENTS.md meanwhile, and do not act on the disputed point until I
+confirm which one is correct.
+
 ---
 
 ## 1. How to work with me (mandatory rules)
@@ -147,6 +160,7 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 Technical Indicators/
 ├── AGENTS.md                  # this file
 ├── README.md                  # empty
+├── CONTEXT.md                 # track history by phase (read right after this file)
 ├── EVOLUTIONS.md              # possible future evolutions
 ├── .gitignore                 # ignores .venv, caches, .env
 ├── requirements.txt           # pinned dependencies (pip freeze)
