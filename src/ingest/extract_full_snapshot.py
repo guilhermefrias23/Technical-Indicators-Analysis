@@ -331,6 +331,9 @@ def clear_and_create_snapshot_folder(snapshot_folder: Path, run_logger: logging.
     if snapshot_folder.exists():
         run_logger.warning("Snapshot folder already exists for today, deleting it first: %s", snapshot_folder)
         try:
+            # The manifest goes first: if a later file is locked and the delete stops halfway,
+            # the folder has no manifest left, so it can never be mistaken for a COMPLETE snapshot.
+            (snapshot_folder / "_manifest.json").unlink(missing_ok=True)
             shutil.rmtree(snapshot_folder)
         except OSError as delete_error:
             run_logger.error(

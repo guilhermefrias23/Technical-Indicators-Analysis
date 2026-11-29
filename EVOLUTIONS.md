@@ -10,13 +10,14 @@ The current, agreed behaviour is always the one described in [AGENTS.md](AGENTS.
 
 ### Current behaviour (decided, option c)
 - The `snapshot_id` is the **UTC date only** (`YYYYMMDD`, e.g. `20261129`).
-- A second run on the same UTC day writes a full new snapshot **into the same folder**,
-  overwriting the ticker files one by one. There is no delete step.
+- A second run on the same UTC day **deletes that day's snapshot folder at the start** (after
+  reading `universe.csv`, `_manifest.json` first) and writes a full new snapshot into it.
+  The folder, the manifest and `universe.csv` therefore always describe the same run.
 - Run logs and failed-tickers reports keep the **date and time** of the run in their names,
   so a rerun never overwrites the logs of an earlier run.
-- Known risk: if the rerun crashes halfway, the earlier COMPLETE snapshot of that day is
-  already partly overwritten and is no longer usable until a rerun finishes. The logs show
-  what failed, but they cannot restore the overwritten data.
+- Known risk (accepted): once a rerun starts, the earlier COMPLETE snapshot of that day is
+  gone. If the rerun fails, that day has no usable snapshot until a rerun succeeds. The logs
+  show what failed, but they cannot restore the deleted data.
 
 ### Option a: date and time id, delete step at the end of the run
 How pulling the data would work:

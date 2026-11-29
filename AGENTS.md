@@ -87,9 +87,12 @@ of technical analysis (Plotly HTML).
   which pip may fail to read.) Recreate the environment with
   `.venv/Scripts/python.exe -m pip install -r requirements.txt`.
 - **Git protection of data:**
-  - `data/.gitignore` contains `*` and `!.gitignore`, so nothing in `data/` is committed. [Certain]
-  - `.venv/` is protected only by the `.gitignore` that `venv` created inside it. [Certain]
-  - A **root `.gitignore`** (`.venv/`, `__pycache__/`, `.env`) is still pending, deferred by me.
+  - `data/.gitignore` contains `*`, `!*/`, `!.gitignore`, `!.gitkeep`: no data file in `data/`
+    is ever committed, but the folder structure is kept on GitHub through empty `.gitkeep`
+    files in each subfolder. [Certain]
+  - **Root `.gitignore`** contains `.venv/`, `__pycache__/`, `*.pyc`, `.env`. [Certain]
+  - Empty folders (for example `src/viz/`) hold a `.gitkeep` until real files arrive.
+  - `reports/` **is committed** to GitHub (HTML charts and dashboards are meant to be shared).
 - **No API keys** are needed (yfinance has none).
 
 Run commands (PowerShell, from the project root):
@@ -117,7 +120,7 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 9 | **A snapshot is usable only if COMPLETE** (every active ticker succeeded); otherwise later steps ignore it | Using partial snapshots | We only use usable data |
 | 10 | **Persistent failures are fixed by me in the CSV** (`active = FALSE` or corrected symbol). The script never drops a ticker by itself | Auto-excluding tickers | The CSV is the only place that defines scope |
 | 11 | **Raw files are gzip-compressed NDJSON** (`.ndjson.gz`) | Plain NDJSON | Disk space (~116 MB per full snapshot compressed) |
-| 12 | **One snapshot per UTC day.** A second run on the same UTC day (normally only when testing) **replaces** the earlier one with a new full run | Skip if complete; resume failed tickers | Always a clean full run |
+| 12 | **One snapshot per UTC day.** `snapshot_id` = UTC date only (`YYYYMMDD`). A second run on the same UTC day (normally only to replace a full dataset) **deletes that day's snapshot folder at the start** and does a full new download into it | Skip if complete; resume failed tickers; date+time id with or without a delete step (see `EVOLUTIONS.md`, E1) | Always a clean full run; folder, manifest and `universe.csv` always match; no extra disk space |
 | 13 | **House-cleaning process** (e.g. retention of old raw snapshots, old logs) is a **separate process, built later**, not part of the extraction script | | Separation of concerns |
 | 14 | **Quarantine for bad rows** (row-level). Leaning to option (a): remove only the bad row from curated, keep the ticker | (b) remove the whole ticker | Keeps tickers available. **How each indicator handles a missing day must be discussed thoroughly, case by case, before implementation** |
 | 15 | Scheduling (Windows Task Scheduler) | | **Deferred.** The job runs manually for now |
@@ -144,6 +147,8 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 Technical Indicators/
 ├── AGENTS.md                  # this file
 ├── README.md                  # empty
+├── EVOLUTIONS.md              # possible future evolutions
+├── .gitignore                 # ignores .venv, caches, .env
 ├── requirements.txt           # pinned dependencies (pip freeze)
 ├── config/
 │   ├── universe.csv           # the editable ticker list
@@ -155,14 +160,14 @@ Technical Indicators/
 │   ├── transform/             # raw -> curated (+ quarantine). NEXT STEP, empty
 │   ├── indicators/            # curated -> marts (indicators). Later, empty
 │   └── viz/                   # charts -> reports/. Later, empty
-├── data/                      # git-ignored
+├── data/                      # contents git-ignored, folder structure kept (.gitkeep)
 │   ├── raw/                   # immutable downloads
 │   ├── quarantine/            # rows that failed quality checks, with reason
 │   ├── curated/               # clean, typed, deduplicated tables (Parquet)
 │   ├── marts/                 # analysis outputs (indicators, dashboard tables)
 │   └── meta/logs/             # run logs and failed-tickers reports
 ├── tests/
-└── reports/                   # HTML charts / dashboards
+└── reports/                   # HTML charts / dashboards (committed to GitHub)
 ```
 
 **Flow:** `universe.csv -> ingest -> data/raw -> transform -> data/curated -> indicators -> data/marts -> viz -> reports/`.
@@ -185,9 +190,19 @@ Each step only reads the output of the step before it, so any step can be re-run
 ### Behaviour, in order
 1. Reads `config/universe.csv` (utf-8-sig), drops unnamed columns and empty rows, strips
    spaces, keeps `active = TRUE` (case-insensitive). Stops with an error if a ticker is duplicated.
-2. Creates the snapshot folder:
-   `data/raw/source=yfinance/dataset=bars_1d/snapshot_id=<YYYYMMDDTHHMMSSZ>/`
-   The `snapshot_id` is **only the UTC start time of the run** (no ticker in it).
+   This happens BEFORE step 2, so a broken CSV never deletes today's snapshot.
+2. Prepares an **empty** snapshot folder for today:
+   `data/raw/source=yfinance/dataset=bars_1d/snapshot_id=<YYYYMMDD>/`
+   The `snapshot_id` is **only the UTC date of the run** (no time, no ticker in it).
+   - If the folder already exists (earlier run of the same UTC day), it is deleted first
+     (permanent delete, no Recycle Bin). `_manifest.json` is deleted first, so a delete that
+     stops halfway never leaves a folder that looks COMPLETE.
+   - If Windows blocks the delete (file open elsewhere), the script **stops with an error and
+     downloads nothing**.
+   - Safety guard: only a `snapshot_id=...` folder directly inside
+     `data/raw/source=yfinance/dataset=bars_1d/` can be deleted.
+   - Known risk (accepted): once a rerun starts, the earlier snapshot of that day is gone.
+     If the rerun fails, that day has no usable snapshot until a rerun succeeds.
 3. Writes `_manifest.json` immediately with status `IN_PROGRESS`.
 4. For each ticker, one at a time:
    - `yf.Ticker(symbol).history(period="max", interval="1d", auto_adjust=False, actions=True)`
@@ -197,14 +212,13 @@ Each step only reads the output of the step before it, so any step can be re-run
      crash never leaves a half-written file that looks valid).
    - On final failure: records it and moves on.
    - Updates the manifest after every ticker. Waits 2 s before the next ticker.
-5. Writes `data/meta/logs/failed_tickers_<snapshot_id>.csv` (always written; header only if
+5. Writes `data/meta/logs/failed_tickers_<run_id>.csv` (always written; header only if
    nothing failed). Columns: `ticker, error_type, error_message, attempts_made, failed_at_utc`.
 6. Sets the manifest status to `COMPLETE` (all saved) or `INCOMPLETE`.
-7. Deletes any **other** snapshot folder from the same UTC day (permanent delete, no Recycle
-   Bin). Done at the END so the previous snapshot survives if the new run crashes. If Windows
-   blocks the delete (file open elsewhere), it logs an error and does not crash. Logs are never deleted.
 
-Full log of each run: `data/meta/logs/extraction_run_<snapshot_id>.log`.
+Full log of each run: `data/meta/logs/extraction_run_<run_id>.log`.
+The `run_id` is the UTC **start date and time** of the run (`YYYYMMDDTHHMMSSZ`), so a rerun
+on the same day never overwrites the logs of an earlier run. Logs are never deleted.
 
 ### Settings (constants at the top of the script)
 | Name | Value |
@@ -231,7 +245,8 @@ kept, renamed the same way.
 - **The transform step must read only the most recent snapshot whose manifest is `COMPLETE`.**
 
 ### First real run (29 Nov 2026)
-- Snapshot `20261129T144640Z`: **COMPLETE, 503 saved, 0 failed**, ~22 minutes.
+- Snapshot `20261129` (run `20261129T144640Z`; folder renamed from the old date+time id to
+  the date-only id): **COMPLETE, 503 saved, 0 failed**, ~22 minutes.
 - 4,402,125 rows, 116 MB compressed. Every ticker ends on 2026-11-27 (last session).
 - Short histories (spin-offs / recent listings): `VYLR` 41 rows, `HONA` 116, `FDXF` 129,
   `Q` 274, `SNDK` 450. Long-window indicators (e.g. SMA(200)) will not exist for them yet.
@@ -294,12 +309,11 @@ Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC co
 
 1. **Data-quality checks:** define what counts as a "bad row" (theory first). NEXT.
 2. **Missing-day handling per indicator** (case by case, after the checks are defined).
-3. **Root `.gitignore`** (deferred by me).
-4. **Scheduling on Windows 11** (deferred; manual runs for now).
-5. **House-cleaning process** for old snapshots and logs (separate, later).
-6. Moving settings from the script to `config/settings.yaml`, and shared helpers to
+3. **Scheduling on Windows 11** (deferred; manual runs for now).
+4. **House-cleaning process** for old snapshots and logs (separate, later).
+5. Moving settings from the script to `config/settings.yaml`, and shared helpers to
    `src/common/`, when the transform step needs them (to confirm with me).
-7. `README.md` is empty.
+6. `README.md` is empty.
 
 ## 11. Where we stopped
 
