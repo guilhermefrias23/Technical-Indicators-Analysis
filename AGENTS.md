@@ -52,6 +52,8 @@ confirm which one is correct.
   your own and only inform me afterwards that it was done.
 - Step by step: one component at a time, and I say when we move to the next step.
 - Do not write code until I say "go" for that step.
+- **Do not edit CONTEXT.md unless I explicitly ask.** I request its update only when a phase
+  is finished (to avoid writes and rewrites during a phase).
 
 ### Code style
 - Python 3.14+.
