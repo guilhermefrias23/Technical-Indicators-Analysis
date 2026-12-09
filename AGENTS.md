@@ -1,7 +1,6 @@
 # Technical Indicators: Project Context
 
-This file is the single source of context for this project. It was written at the end of a
-long planning conversation (26 to 29 Nov 2026) so that work can continue with an AI coding assistant with
+This file is the single source of context for this project. It was written at the end of a long planning conversation (26 to 29 Nov 2026) so that work can continue with an AI coding assistant with
 the same decisions, rules and history. **Keep it updated** whenever a decision changes.
 
 ## 0. Mandatory reading order (for AI agents)
