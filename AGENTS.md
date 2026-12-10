@@ -89,7 +89,7 @@ of technical analysis (Plotly HTML).
 - **Project folder:** `C:/Users/GuilhermeFrias/Desktop/Claude Environment/Technical Indicators`
 - **Git:** repository on branch `main`, with a remote `origin` (GitHub).
 - **Virtual environment:** `.venv/` in the project root (created with `python -m venv .venv`).
-  Installed: `yfinance`, `pandas`. **Every command runs inside this venv** (activate it
+  Installed: `yfinance`, `pandas`, `pandas_market_calendars`. **Every command runs inside this venv** (activate it
   first, or call `.venv/Scripts/python.exe` directly).
 - **Dependencies:** `requirements.txt` in the project root, generated with `pip freeze`
   (full list including sub-dependencies, pinned versions). Refresh command (PowerShell,
@@ -139,6 +139,10 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 14 | **Quarantine for bad rows** (row-level). Leaning to option (a): remove only the bad row from curated, keep the ticker | (b) remove the whole ticker | Keeps tickers available. **How each indicator handles a missing day must be discussed thoroughly, case by case, before implementation** |
 | 15 | Scheduling (Windows Task Scheduler) | | **Deferred.** The job runs manually for now |
 | 16 | **No VWAP** | VWAP, including daily approximations (rolling or anchored VWAP from daily bars) | True VWAP needs intraday data, and we only download daily bars |
+| 17 | **No plausibility checks** in data quality (abnormal moves, volume spikes) | Flagging or quarantining large moves | yfinance values are trusted; an abnormal move may really have happened. Checks cover types, formats, lengths, ranges, consistency |
+| 18 | **A row that fails ANY data-quality check goes to quarantine** (rules in `config/quality_rules.yaml`) | Flag-only severity levels | One simple rule: curated holds only rows that passed every check |
+| 19 | **Trading calendar from `pandas_market_calendars`** (NYSE), **fixed start 1962-01-02**, also the future base of `dim_date`. **One-direction check:** each row's date must be an NYSE trading day; trading days without a row are not errors and not reported | Python's built-in `calendar` (no NYSE holidays); deriving the calendar from the 503 tickers; a 50-year window (85 tickers start earlier); start recomputed every run | Stable `dim_date`; 1962-01-02 is the earliest date in the data. R17 validated once on snapshot 20261129 (all 503 files): 0 rows rejected |
+| 20 | **A file-level check failure stops the whole transform run**; zero volume is accepted; no `adj_close <= close` check (R16 dropped) | Quarantining a whole ticker's file; skipping the ticker and carrying over its last good data (recorded as `EVOLUTIONS.md` E2) | Curated is never built from a partial universe (decision 9); yfinance values are trusted |
 
 ---
 
@@ -168,10 +172,11 @@ Technical Indicators/
 ├── config/
 │   ├── universe.csv           # the editable ticker list
 │   ├── settings.yaml          # empty (settings currently live at the top of the script)
-│   └── quality_rules.yaml     # empty (for the data-quality checks, next step)
+│   └── quality_rules.yaml     # data-quality checks, agreed (step 2.2)
 ├── src/
 │   ├── common/                # shared helpers used by every step (empty for now)
 │   ├── ingest/                # getting data in: extract_full_snapshot.py
+│   ├── quality/               # data-quality work (read-only): data_profiling.py, validate_trading_calendar.py
 │   ├── transform/             # raw -> curated (+ quarantine). NEXT STEP, empty
 │   ├── indicators/            # curated -> marts (indicators). Later, empty
 │   └── viz/                   # charts -> reports/. Later, empty
@@ -180,7 +185,9 @@ Technical Indicators/
 │   ├── quarantine/            # rows that failed quality checks, with reason
 │   ├── curated/               # clean, typed, deduplicated tables (Parquet)
 │   ├── marts/                 # analysis outputs (indicators, dashboard tables)
-│   └── meta/logs/             # run logs and failed-tickers reports
+│   └── meta/
+│       ├── logs/              # run logs and failed-tickers reports
+│       └── profiling/         # data profiling reports (data_profiling_<TICKER>_<snapshot_id>.md)
 ├── tests/
 └── reports/                   # HTML charts / dashboards (committed to GitHub)
 ```
@@ -322,7 +329,8 @@ Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC co
 
 ## 10. Open items / pending decisions
 
-1. **Data-quality checks:** define what counts as a "bad row" (theory first). NEXT.
+1. **Data-quality checks:** DONE, rules agreed in `config/quality_rules.yaml` (decisions 17
+   to 20). Not yet implemented in code (that happens in step 2.6).
 2. **Missing-day handling per indicator** (case by case, after the checks are defined).
 3. **Scheduling on Windows 11** (deferred; manual runs for now).
 4. **House-cleaning process** for old snapshots and logs (separate, later).
@@ -332,7 +340,18 @@ Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC co
 
 ## 11. Where we stopped
 
-Ingest is finished and validated on a real run. We were starting the **transform** step
-(raw -> quarantine / curated), at the **theory stage**: the layers are agreed (section 6),
-row-level quarantine is preferred (decision 14), and the next topic is **defining the
-data-quality checks**. No transform code exists yet.
+Ingest is finished and validated on a real run. We are in the **transform** phase
+(raw -> quarantine / curated). Plan agreed for this phase: 2.1 profile the raw data
+(read-only), 2.2 define the data-quality checks, 2.3 separate bars from corporate actions,
+2.4 design the curated layer, 2.5 shared helpers, 2.6 build and test.
+
+**Step 2.1 done for AAPL only:** `src/quality/data_profiling.py` (run:
+`.venv/Scripts/python.exe src/quality/data_profiling.py`) profiled `AAPL.ndjson.gz` of
+snapshot `20261129` and saved `data/meta/profiling/data_profiling_AAPL_20261129.md`.
+The profiling was exploratory and is not extended to other tickers (owner decision).
+
+**Step 2.2 done:** `config/quality_rules.yaml` holds the agreed rules (decisions 17 to 20).
+R17 validated with `src/quality/validate_trading_calendar.py` (report
+`data/meta/profiling/trading_calendar_validation_20261129.md`): 0 rows rejected.
+Next: step 2.3 (separate bars from corporate actions), theory first.
+No transform code exists yet.

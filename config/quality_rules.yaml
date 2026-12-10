@@ -1,0 +1,204 @@
+# =============================================================================
+# DATA-QUALITY RULES for the transform step (raw -> curated / quarantine)
+# STATUS: AGREED with the owner (step 2.2). No code reads this file yet.
+# =============================================================================
+
+version: 1
+status: agreed
+
+# -----------------------------------------------------------------------------
+# GENERAL POLICY (agreed with the owner)
+# -----------------------------------------------------------------------------
+general:
+  # Every row is tested against every row-level check below.
+  # A row that fails AT LEAST ONE check goes to quarantine and not to curated.
+  row_failure_action: quarantine
+
+  # A row that fails several checks is quarantined once, listing every failed check id.
+  record_every_failed_check: true
+
+  # No plausibility checks (abnormal price moves, volume spikes...).
+  # yfinance values are trusted: an abnormal move may really have happened.
+  plausibility_checks: none
+
+  # Exact comparisons, no tolerance on any numeric check.
+  numeric_tolerance: none
+
+# -----------------------------------------------------------------------------
+# EXPECTED SCHEMA of one raw record (AGENTS.md section 7)
+# Types are the JSON types as stored in the .ndjson.gz file.
+#   number  = JSON integer or decimal (never true/false)
+#   integer = JSON integer only
+# -----------------------------------------------------------------------------
+expected_schema:
+  columns:
+    ticker:         {type: string,  required: true}
+    session_date:   {type: string,  required: true, format: "YYYY-MM-DD"}
+    open:           {type: number,  required: true}
+    high:           {type: number,  required: true}
+    low:            {type: number,  required: true}
+    close:          {type: number,  required: true}
+    adj_close:      {type: number,  required: true}
+    volume:         {type: integer, required: true}
+    dividends:      {type: number,  required: true}
+    stock_splits:   {type: number,  required: true}
+    source:         {type: string,  required: true}
+    fetched_at_utc: {type: string,  required: true, format: "YYYY-MM-DDTHH:MM:SSZ"}
+
+  # Extra columns yfinance may add are kept as-is (AGENTS.md section 7) and not checked.
+  extra_columns: keep_unchecked
+
+# -----------------------------------------------------------------------------
+# FILE-LEVEL CHECKS (one ticker file as a whole, run before the row checks)
+# These are not row problems: if one fails, no row of the file can be trusted.
+# Action (owner decision): STOP the whole transform run; curated is never built from a
+# partial universe (decision 9). A future alternative is in EVOLUTIONS.md (E2).
+# -----------------------------------------------------------------------------
+file_level_checks:
+  - id: F01
+    name: snapshot_is_complete
+    rule: "the snapshot's _manifest.json status is COMPLETE (otherwise the snapshot is skipped entirely)"
+  - id: F02
+    name: file_is_readable
+    rule: "<TICKER>.ndjson.gz opens and every line parses as a JSON object"
+  - id: F03
+    name: row_count_matches_manifest
+    rule: "number of lines == per_ticker_results[ticker].rows_saved"
+  - id: F04
+    name: required_columns_present
+    rule: "every required column of expected_schema exists in the file"
+  action_on_failure: stop_run
+
+# -----------------------------------------------------------------------------
+# ROW-LEVEL CHECKS (each row on its own). Failure -> quarantine.
+# -----------------------------------------------------------------------------
+row_level_checks:
+
+  # --- Completeness ---------------------------------------------------------
+  - id: R01
+    name: required_values_not_null
+    columns: [ticker, session_date, open, high, low, close, adj_close, volume, dividends, stock_splits, source, fetched_at_utc]
+    rule: "value is present and not null"
+
+  # --- Data types -----------------------------------------------------------
+  - id: R02
+    name: numeric_columns_are_numbers
+    columns: [open, high, low, close, adj_close, dividends, stock_splits]
+    rule: "JSON number (integer or decimal), not text, not true/false"
+  - id: R03
+    name: volume_is_integer
+    columns: [volume]
+    rule: "JSON integer (no decimals)"
+  - id: R04
+    name: text_columns_are_strings
+    columns: [ticker, session_date, source, fetched_at_utc]
+    rule: "JSON string"
+
+  # --- Format and length of text values -------------------------------------
+  - id: R05
+    name: ticker_matches_file
+    columns: [ticker]
+    rule: "ticker == the ticker in the file name (also an active symbol of universe.csv)"
+  - id: R06
+    name: session_date_format
+    columns: [session_date]
+    rule: "exactly 10 characters, pattern YYYY-MM-DD, and a real calendar date (no 2026-02-30)"
+  - id: R07
+    name: source_is_expected
+    columns: [source]
+    rule: "source == 'yfinance'"
+  - id: R08
+    name: fetched_at_utc_format
+    columns: [fetched_at_utc]
+    rule: "exactly 20 characters, pattern YYYY-MM-DDTHH:MM:SSZ, and a real date and time"
+
+  # --- Value ranges ---------------------------------------------------------
+  - id: R09
+    name: prices_strictly_positive
+    columns: [open, high, low, close, adj_close]
+    rule: "value > 0"
+  - id: R10
+    name: volume_not_negative
+    columns: [volume]
+    rule: "value >= 0"
+    # Zero is allowed (owner decision): a day without trades is a fact, not an error
+    # (AAPL 1981-08-10).
+  - id: R11
+    name: dividends_not_negative
+    columns: [dividends]
+    rule: "value >= 0   (0 = no dividend that day)"
+  - id: R12
+    name: stock_splits_not_negative
+    columns: [stock_splits]
+    rule: "value >= 0   (0 = no split that day; a reverse split is a ratio below 1, still positive)"
+
+  # --- OHLC consistency -----------------------------------------------------
+  - id: R13
+    name: high_not_below_low
+    rule: "high >= low"
+  - id: R14
+    name: open_within_range
+    rule: "low <= open <= high"
+  - id: R15
+    name: close_within_range
+    rule: "low <= close <= high"
+
+  # --- Adjusted close -------------------------------------------------------
+  # R16 (adj_close <= close) was dropped by the owner. The id is not reused.
+
+  # --- Dates ----------------------------------------------------------------
+  - id: R17
+    name: session_date_is_trading_day
+    columns: [session_date]
+    rule: "session_date is an NYSE trading day according to the trading calendar (see 'calendar')"
+  - id: R18
+    name: session_date_not_in_future
+    columns: [session_date, fetched_at_utc]
+    rule: "session_date <= date part of fetched_at_utc"
+
+# -----------------------------------------------------------------------------
+# WITHIN-TICKER CHECKS (compare rows of the same ticker). Failure -> quarantine.
+# -----------------------------------------------------------------------------
+within_ticker_checks:
+  - id: D01
+    name: one_row_per_session_date
+    key: [ticker, session_date]
+    rule: "a (ticker, session_date) pair appears only once"
+    # We cannot know which copy is right, so EVERY row of a duplicated date is quarantined.
+
+# -----------------------------------------------------------------------------
+# TRADING CALENDAR (used by R17, and later as the base of dim_date)
+# -----------------------------------------------------------------------------
+calendar:
+  exchange: NYSE
+  # Python's built-in 'calendar' module knows weekdays only (no NYSE holidays or special
+  # closures such as 9/11 or Hurricane Sandy), so a market-calendar package is used.
+  package: pandas_market_calendars   # approved and installed in .venv
+  # Fixed start, set once for the whole project: the earliest session_date found in the
+  # raw data (snapshot 20261129: AEP, BA, CAT, CVX...), also Yahoo's usual daily-history start.
+  # A future row dated before it fails R17 and is quarantined (visible, never silent).
+  coverage_start: "1962-01-02"
+  coverage_end: "last session_date in the snapshot"
+
+  # One direction only: data -> calendar. Each row's session_date (already the New York
+  # trading date, see the extraction script) must be an NYSE trading day (R17).
+  # The other direction is NOT checked: a trading day without a row for a ticker is not
+  # an error, is not quarantined and is not reported.
+  check_direction: data_to_calendar_only
+
+  # Validated once (owner request) on snapshot 20261129, all 503 files, 4,402,125 rows:
+  # 0 rows on NYSE-closed days or before 1962-01-02. The 16,336 distinct dates in the data
+  # equal the 16,336 NYSE trading days exactly. Script: src/quality/validate_trading_calendar.py
+  r17_validation: passed
+
+# -----------------------------------------------------------------------------
+# QUARANTINE RECORD (what is stored for each quarantined row)
+# Storage format and folder layout are decided in step 2.4 (curated design).
+# -----------------------------------------------------------------------------
+quarantine_record:
+  keep_all_raw_columns: true       # the row exactly as it was in raw
+  added_columns:
+    - snapshot_id                  # which raw snapshot the row came from
+    - failed_check_ids             # e.g. "R09;R15"
+    - failure_reasons              # readable text, one per failed check
+    - quarantined_at_utc

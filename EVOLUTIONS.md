@@ -46,3 +46,29 @@ How pulling the data would work:
 - Benefit: simplest and safest; no snapshot is ever overwritten or deleted by the extraction.
 - Cost: more disk space (about 116 MB per extra snapshot) until house-cleaning runs.
   This was the reason it was not chosen.
+
+---
+
+## E2. Corrupted file for one ticker during the transform
+
+### Current behaviour (decided)
+- If a **file-level check** fails for any ticker (file unreadable, row count different from
+  the manifest, required column missing; checks F02 to F04 in `config/quality_rules.yaml`),
+  the **whole transform run stops**. Curated is not rebuilt.
+
+### Possible evolution (owner's instruction, not implemented)
+How the transform would work:
+1. A ticker whose new file fails a file-level check is **skipped**; the run continues with
+   the other tickers.
+2. For the skipped ticker, curated **keeps the most recent data available** for it (the
+   version built from the last snapshot where its file passed every file-level check).
+3. The run reports which tickers were carried over and from which snapshot.
+
+- Benefit: one corrupted file does not block the whole universe.
+- Costs and risks to discuss before implementing:
+  - Curated would mix snapshots: the carried-over ticker lacks the newest sessions and its
+    `adj_close` misses any newer dividend adjustment.
+  - It relaxes decision 9 (only COMPLETE data is used) at ticker level, so curated must
+    record, per ticker, which `snapshot_id` its data comes from.
+  - Indicators and dashboards would need to show that the ticker's data is older
+    (freshness badge per ticker, not per run).
