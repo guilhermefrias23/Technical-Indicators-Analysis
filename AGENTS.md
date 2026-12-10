@@ -89,7 +89,7 @@ of technical analysis (Plotly HTML).
 - **Project folder:** `C:/Users/GuilhermeFrias/Desktop/Claude Environment/Technical Indicators`
 - **Git:** repository on branch `main`, with a remote `origin` (GitHub).
 - **Virtual environment:** `.venv/` in the project root (created with `python -m venv .venv`).
-  Installed: `yfinance`, `pandas`, `pandas_market_calendars`. **Every command runs inside this venv** (activate it
+  Installed: `yfinance`, `pandas`, `pandas_market_calendars`, `pyyaml`, `pyarrow`, `pytest`. **Every command runs inside this venv** (activate it
   first, or call `.venv/Scripts/python.exe` directly).
 - **Dependencies:** `requirements.txt` in the project root, generated with `pip freeze`
   (full list including sub-dependencies, pinned versions). Refresh command (PowerShell,
@@ -109,10 +109,14 @@ of technical analysis (Plotly HTML).
   - `reports/` **is committed** to GitHub (HTML charts and dashboards are meant to be shared).
 - **No API keys** are needed (yfinance has none).
 
-Run commands (PowerShell, from the project root):
+Run commands (PowerShell, from the project root). Scripts run **as modules** (`-m`, dotted
+path, no `.py`) so they can import the shared helpers in `src/common/` (decision 23):
 ```powershell
-.venv/Scripts/activate
-python src/ingest/extract_full_snapshot.py
+.venv/Scripts/python.exe -m src.ingest.extract_full_snapshot
+.venv/Scripts/python.exe -m src.quality.data_profiling
+.venv/Scripts/python.exe -m src.quality.validate_trading_calendar
+.venv/Scripts/python.exe -m src.transform.build_curated
+.venv/Scripts/python.exe -m pytest tests
 ```
 
 ---
@@ -143,13 +147,22 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 18 | **A row that fails ANY data-quality check goes to quarantine** (rules in `config/quality_rules.yaml`) | Flag-only severity levels | One simple rule: curated holds only rows that passed every check |
 | 19 | **Trading calendar from `pandas_market_calendars`** (NYSE), **fixed start 1962-01-02**, also the future base of `dim_date`. **One-direction check:** each row's date must be an NYSE trading day; trading days without a row are not errors and not reported | Python's built-in `calendar` (no NYSE holidays); deriving the calendar from the 503 tickers; a 50-year window (85 tickers start earlier); start recomputed every run | Stable `dim_date`; 1962-01-02 is the earliest date in the data. R17 validated once on snapshot 20261129 (all 503 files): 0 rows rejected |
 | 20 | **A file-level check failure stops the whole transform run**; zero volume is accepted; no `adj_close <= close` check (R16 dropped) | Quarantining a whole ticker's file; skipping the ticker and carrying over its last good data (recorded as `EVOLUTIONS.md` E2) | Curated is never built from a partial universe (decision 9); yfinance values are trusted |
+| 21 | **Bars and corporate actions separated by column, after the checks.** The whole raw row is checked first; a failing row goes to quarantine with every raw column (its dividend/split stays visible there). A passing row feeds `fact_bars` (no `dividends`/`stock_splits`) and `fact_corporate_actions` (long format, one row per non-zero value: `ticker, ex_date, action_type (dividend \| split), value, snapshot_id`). Date = ex-date; dividends stored as-is (split-adjusted units); split value = ratio | Separating before the checks; two separate tables for dividends and splits | No price-less action rows exist (AAPL profiling); `adj_close` already carries the dividend adjustment, so the actions table is informational |
+| 22 | **Curated layer design:** one Parquet file per table in `data/curated/` (`fact_bars`, `fact_corporate_actions`, `dim_instrument`, `dim_date`), **overwritten on every run** (written as `.tmp`, then renamed). `dim_instrument` = every row of `universe.csv` (inactive included); `dim_date` = NYSE calendar from 1962-01-02 to the last session of the snapshot. **Quarantine:** `data/quarantine/quarantined_rows.csv`, overwritten every run (raw row + `snapshot_id, failed_check_ids, failure_reasons, quarantined_at_utc`). New dependencies approved, to install at build time: `pyarrow`, `pyyaml`, `duckdb`, `pytest` | One file per ticker; one curated version kept per snapshot; quarantine as Parquet or kept per snapshot | Cross-ticker reads stay simple and fast (~4.4M rows is small); any older curated can be rebuilt from its raw snapshot; few quarantined rows expected and CSV is easy to read when debugging |
+| 23 | **Shared code and settings (step 2.5).** Shared helpers live in `src/common/` (`paths`, `settings`, `snapshots`, `universe`, `trading_calendar`, `files`, `run_logging`, `markdown_tables`); every value lives once in `config/settings.yaml` (source, ingest, calendar, curated and quarantine file names, profiling). The calendar start is defined only in `settings.yaml`; `quality_rules.yaml` points to it. Scripts run as modules: `.venv/Scripts/python.exe -m src.<folder>.<script>` from the project root. Ingest refactored to use them, behaviour unchanged | Copies of helpers in each script; installable package (`pip install -e .` writes a machine-specific path into `requirements.txt`); `sys.path` lines in each script | One version of each rule (e.g. which snapshot is usable) for every step; no drift between scripts |
+| 24 | **Stale-ticker check in ingest** (informational): a SAVED ticker whose `last_session_date` is older than the most recent `last_session_date` of all SAVED tickers **in the same snapshot** is flagged `STALE` in the manifest and logged as a warning; its file is kept and the snapshot can still be COMPLETE. The owner then checks it and sets `active = FALSE` if delisted. An empty yfinance response stays a FAILURE (after 10 attempts) | A zero-rows check (TECH and AES returned 1 row each, so it would not catch them); comparing with previous snapshots; empty response as a non-failure status (indistinguishable from throttling) | Catches delistings with no thresholds and no history (proved on snapshot 20261210: flags exactly AES and TECH) |
+| 25 | **`added_on` in `universe.csv` may be `YYYY-MM-DD` or `DD/MM/YYYY`** (Excel rewrites it); the code building `dim_instrument` accepts both | Forcing the owner to keep ISO text | Excel re-saves dates in the local format |
+| 26 | **Transform implementation (step 2.6):** checks in `src/quality/quality_checks.py`, run in `src/transform/build_curated.py`. The run stops if the check ids of `quality_rules.yaml` differ from the code, on any file-level failure, or if rows read != `fact_bars` + quarantined. Nothing is written before all checks and the reconciliation pass; outputs go to `.tmp`, then are all renamed, `data/curated/_curated_manifest.json` last (snapshot_id, run_id, rows per table, failures per check). `dim_date` = trading days only (`session_date, year, quarter, month, day, weekday, iso_week`). Types: prices float64 as read, volume int64, dates as Parquet dates, `active` boolean. `quarantined_rows.csv` always written (header only if empty). A missing/null value fails R01 only and a wrong type R02 to R04 only; other checks evaluate only valid values. `duckdb` deferred until a step uses it | Check logic inside the transform script; writing files ticker by ticker | Testable checks; all-or-nothing outputs; one reason per bad value |
+| 27 | **Price-less corporate-action rows stay in quarantine** (option A): a raw row with a dividend/split but no prices fails R01 and goes to quarantine whole; its action is NOT in `fact_corporate_actions` (only case today: HUBB 1977-08-08, 4:3 split) | (B) extracting actions from every row before the price checks; (C) an "action-only row" exception | Very minor (1 row in 4.39M); prices are unaffected (Yahoo's close/adj_close already carry the adjustment); the row stays visible in quarantine |
 
 ---
 
 ## 5. Universe CSV (`config/universe.csv`)
 
 - Columns: `symbol, name, sector, subsector, active, added_on`
-- 503 tickers, all `active = TRUE`, `added_on = 2026-11-27` (stored as ISO text `YYYY-MM-DD`).
+- 503 tickers: 501 `active = TRUE`, 2 `active = FALSE` (TECH and AES, delisted, set by the
+  owner on 10 Dec 2026). `added_on = 2026-11-27`, currently stored by Excel as `27/11/2026`
+  (decision 25: both formats accepted).
 - `sector`: the 11 GICS sectors. `subsector`: 126 GICS sub-industries, each under exactly
   one sector (validated).
 - Tickers use **Yahoo format**: `BRK-B`, `BF-B` (never `BRK.B`).
@@ -171,13 +184,14 @@ Technical Indicators/
 ├── requirements.txt           # pinned dependencies (pip freeze)
 ├── config/
 │   ├── universe.csv           # the editable ticker list
-│   ├── settings.yaml          # empty (settings currently live at the top of the script)
+│   ├── settings.yaml          # project settings (values only; read via src/common/settings.py)
 │   └── quality_rules.yaml     # data-quality checks, agreed (step 2.2)
 ├── src/
-│   ├── common/                # shared helpers used by every step (empty for now)
+│   ├── common/                # shared helpers: paths, settings, snapshots, universe,
+│   │                          #   trading_calendar, files, run_logging, markdown_tables
 │   ├── ingest/                # getting data in: extract_full_snapshot.py
-│   ├── quality/               # data-quality work (read-only): data_profiling.py, validate_trading_calendar.py
-│   ├── transform/             # raw -> curated (+ quarantine). NEXT STEP, empty
+│   ├── quality/               # data_profiling.py, validate_trading_calendar.py (read-only), quality_checks.py
+│   ├── transform/             # build_curated.py: raw -> curated (+ quarantine)
 │   ├── indicators/            # curated -> marts (indicators). Later, empty
 │   └── viz/                   # charts -> reports/. Later, empty
 ├── data/                      # contents git-ignored, folder structure kept (.gitkeep)
@@ -188,7 +202,7 @@ Technical Indicators/
 │   └── meta/
 │       ├── logs/              # run logs and failed-tickers reports
 │       └── profiling/         # data profiling reports (data_profiling_<TICKER>_<snapshot_id>.md)
-├── tests/
+├── tests/                     # pytest: quality checks, transform, stale-ticker check
 └── reports/                   # HTML charts / dashboards (committed to GitHub)
 ```
 
@@ -236,13 +250,14 @@ Each step only reads the output of the step before it, so any step can be re-run
    - Updates the manifest after every ticker. Waits 2 s before the next ticker.
 5. Writes `data/meta/logs/failed_tickers_<run_id>.csv` (always written; header only if
    nothing failed). Columns: `ticker, error_type, error_message, attempts_made, failed_at_utc`.
-6. Sets the manifest status to `COMPLETE` (all saved) or `INCOMPLETE`.
+6. Flags STALE tickers in the manifest (decision 24; informational, status unaffected).
+7. Sets the manifest status to `COMPLETE` (all saved) or `INCOMPLETE`.
 
 Full log of each run: `data/meta/logs/extraction_run_<run_id>.log`.
 The `run_id` is the UTC **start date and time** of the run (`YYYYMMDDTHHMMSSZ`), so a rerun
 on the same day never overwrites the logs of an earlier run. Logs are never deleted.
 
-### Settings (constants at the top of the script)
+### Settings (in `config/settings.yaml`, sections `source` and `ingest`)
 | Name | Value |
 |---|---|
 | `maximum_download_attempts_per_ticker` | 10 |
@@ -259,16 +274,19 @@ kept, renamed the same way.
 
 ### `_manifest.json` (the snapshot's summary card)
 - Fields: `snapshot_id, status, source, dataset, started_at_utc, finished_at_utc,
-  tickers_requested, tickers_succeeded, tickers_failed, failed_tickers, per_ticker_results`.
+  tickers_requested, tickers_succeeded, tickers_failed, failed_tickers,
+  most_recent_session_date, stale_tickers, per_ticker_results`.
 - `per_ticker_results[ticker]`: `status (SAVED/FAILED), attempts_made, rows_saved,
-  first_session_date, last_session_date, fetched_at_utc`.
+  first_session_date, last_session_date, fetched_at_utc, data_status (CURRENT/STALE)`.
+  (`most_recent_session_date`, `stale_tickers` and `data_status` exist from snapshot `20261210` on.)
 - Status meaning: `IN_PROGRESS` (running or crashed, not usable), `INCOMPLETE` (finished with
   failures, not usable), `COMPLETE` (usable).
 - **The transform step must read only the most recent snapshot whose manifest is `COMPLETE`.**
 
-### First real run (29 Nov 2026)
-- Snapshot `20261129` (run `20261129T144640Z`; folder renamed from the old date+time id to
-  the date-only id): **COMPLETE, 503 saved, 0 failed**, ~22 minutes.
+### First real runs (29 Nov 2026)
+- Snapshot `20261129` comes from **run `20261129T173344Z`** (run 2, ~21 minutes), which
+  replaced the folder of run 1 (`20261129T144640Z`) the same day via the clear-first step.
+  Both runs: **COMPLETE, 503 saved, 0 failed**, identical row totals.
 - 4,402,125 rows, 116 MB compressed. Every ticker ends on 2026-11-27 (last session).
 - Short histories (spin-offs / recent listings): `VYLR` 41 rows, `HONA` 116, `FDXF` 129,
   `Q` 274, `SNDK` 450. Long-window indicators (e.g. SMA(200)) will not exist for them yet.
@@ -298,8 +316,8 @@ Nothing below is decided in detail. Treat it as direction, discuss theory first.
 ### Target model (star schema, DuckDB over Parquet, no database server)
 - `dim_instrument` (from universe.csv: symbol, name, sector, subsector, active, added_on)
 - `dim_date`
-- `fact_bars` (instrument, session_date, open, high, low, close, adj_close, volume, source)
-- `fact_corporate_actions` (dividends, splits)
+- `fact_bars` (ticker, session_date, open, high, low, close, adj_close, volume, snapshot_id), decision 21
+- `fact_corporate_actions` (ticker, ex_date, action_type, value, snapshot_id), decision 21
 - `fact_indicators` (instrument, date, indicator, parameters, value(s))
 - Timestamps in UTC; display in exchange local time.
 
@@ -329,29 +347,53 @@ Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC co
 
 ## 10. Open items / pending decisions
 
-1. **Data-quality checks:** DONE, rules agreed in `config/quality_rules.yaml` (decisions 17
-   to 20). Not yet implemented in code (that happens in step 2.6).
+1. **Data-quality checks:** DONE, rules in `config/quality_rules.yaml` (decisions 17 to 20),
+   implemented in `src/quality/quality_checks.py` (step 2.6).
 2. **Missing-day handling per indicator** (case by case, after the checks are defined).
 3. **Scheduling on Windows 11** (deferred; manual runs for now).
 4. **House-cleaning process** for old snapshots and logs (separate, later).
-5. Moving settings from the script to `config/settings.yaml`, and shared helpers to
-   `src/common/`, when the transform step needs them (to confirm with me).
+5. ~~Moving settings and shared helpers~~: DONE in step 2.5 (decision 23).
 6. `README.md` is empty.
+7. ~~TECH and AES collapsed to 1 row each in snapshot `20261210`~~: delisted. Owner set both
+   to `active = FALSE`; stale-ticker check added to ingest (decision 24); snapshot
+   `20261210` re-extracted with 501 tickers.
+8. ~~Price-less corporate-action rows~~: decided A (decision 27). HUBB 1977-08-08 (a split
+   with no prices) stays in quarantine; its split is not in `fact_corporate_actions`.
 
 ## 11. Where we stopped
 
-Ingest is finished and validated on a real run. We are in the **transform** phase
-(raw -> quarantine / curated). Plan agreed for this phase: 2.1 profile the raw data
+Ingest is finished and validated on real runs. The **transform** phase
+(raw -> quarantine / curated) is finished. Plan of this phase: 2.1 profile the raw data
 (read-only), 2.2 define the data-quality checks, 2.3 separate bars from corporate actions,
 2.4 design the curated layer, 2.5 shared helpers, 2.6 build and test.
 
 **Step 2.1 done for AAPL only:** `src/quality/data_profiling.py` (run:
-`.venv/Scripts/python.exe src/quality/data_profiling.py`) profiled `AAPL.ndjson.gz` of
+`.venv/Scripts/python.exe -m src.quality.data_profiling`) profiled `AAPL.ndjson.gz` of
 snapshot `20261129` and saved `data/meta/profiling/data_profiling_AAPL_20261129.md`.
 The profiling was exploratory and is not extended to other tickers (owner decision).
 
 **Step 2.2 done:** `config/quality_rules.yaml` holds the agreed rules (decisions 17 to 20).
 R17 validated with `src/quality/validate_trading_calendar.py` (report
 `data/meta/profiling/trading_calendar_validation_20261129.md`): 0 rows rejected.
-Next: step 2.3 (separate bars from corporate actions), theory first.
-No transform code exists yet.
+**Step 2.3 done (design only):** bars and corporate actions separated by column after the
+checks (decision 21).
+**Step 2.4 done (design only):** curated layer design agreed (decision 22).
+**Step 2.5 done:** shared helpers in `src/common/`, settings in `config/settings.yaml`,
+scripts run as modules (decision 23). `pyyaml` installed. `quality_rules.yaml` fixed to be
+valid YAML (`file_level_checks` now has `action_on_failure` + `checks`; no rule changed).
+**Stale-ticker check added to ingest** (decision 24) after TECH and AES were delisted;
+snapshot `20261210` re-extracted for the 501 active tickers.
+Next: step 2.6 (install `pyarrow`, `duckdb`, `pytest`; build the transform and its tests),
+assumptions first.
+**Step 2.6 done:** `src/quality/quality_checks.py` (the checks, with a YAML/code id
+cross-check) and `src/transform/build_curated.py` (the transform, decision 26). 29 pytest
+tests pass (`.venv/Scripts/python.exe -m pytest tests`). Real run on snapshot `20261210`
+(run `20261210T121921Z`, ~2 min): 4,387,693 rows read = 4,387,691 in `fact_bars` + 2
+quarantined; 50,893 corporate actions (49,390 dividends, 1,503 splits); `dim_instrument`
+503 rows; `dim_date` 16,344 trading days. Quarantined: HUBB 1977-08-08 (a 4:3 split row
+with no prices, R01: the split is NOT in `fact_corporate_actions`) and HUBB 2021-05-05
+(open below low, R14).
+
+**The transform phase is DONE.** Open item 8 decided (decision 27). CONTEXT.md section 2
+("Quality and Curated Data Creation") written. Pending: commit. Next phase: indicators
+(theory first: price basis per indicator, missing days, warm-up).

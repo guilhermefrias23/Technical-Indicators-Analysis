@@ -55,19 +55,20 @@ expected_schema:
 # partial universe (decision 9). A future alternative is in EVOLUTIONS.md (E2).
 # -----------------------------------------------------------------------------
 file_level_checks:
-  - id: F01
-    name: snapshot_is_complete
-    rule: "the snapshot's _manifest.json status is COMPLETE (otherwise the snapshot is skipped entirely)"
-  - id: F02
-    name: file_is_readable
-    rule: "<TICKER>.ndjson.gz opens and every line parses as a JSON object"
-  - id: F03
-    name: row_count_matches_manifest
-    rule: "number of lines == per_ticker_results[ticker].rows_saved"
-  - id: F04
-    name: required_columns_present
-    rule: "every required column of expected_schema exists in the file"
   action_on_failure: stop_run
+  checks:
+    - id: F01
+      name: snapshot_is_complete
+      rule: "the snapshot's _manifest.json status is COMPLETE (otherwise the snapshot is skipped entirely)"
+    - id: F02
+      name: file_is_readable
+      rule: "<TICKER>.ndjson.gz opens and every line parses as a JSON object"
+    - id: F03
+      name: row_count_matches_manifest
+      rule: "number of lines == per_ticker_results[ticker].rows_saved"
+    - id: F04
+      name: required_columns_present
+      rule: "every required column of expected_schema exists in the file"
 
 # -----------------------------------------------------------------------------
 # ROW-LEVEL CHECKS (each row on its own). Failure -> quarantine.
@@ -170,14 +171,11 @@ within_ticker_checks:
 # TRADING CALENDAR (used by R17, and later as the base of dim_date)
 # -----------------------------------------------------------------------------
 calendar:
-  exchange: NYSE
-  # Python's built-in 'calendar' module knows weekdays only (no NYSE holidays or special
-  # closures such as 9/11 or Hurricane Sandy), so a market-calendar package is used.
-  package: pandas_market_calendars   # approved and installed in .venv
-  # Fixed start, set once for the whole project: the earliest session_date found in the
-  # raw data (snapshot 20261129: AEP, BA, CAT, CVX...), also Yahoo's usual daily-history start.
-  # A future row dated before it fails R17 and is quarantined (visible, never silent).
-  coverage_start: "1962-01-02"
+  # The exchange and the fixed start (1962-01-02) are defined ONCE, in config/settings.yaml
+  # (section 'calendar'), because dim_date uses them too. Package: pandas_market_calendars
+  # (Python's built-in 'calendar' module has no NYSE holidays or special closures).
+  # A row dated before the start fails R17 and is quarantined (visible, never silent).
+  settings_location: "config/settings.yaml -> calendar"
   coverage_end: "last session_date in the snapshot"
 
   # One direction only: data -> calendar. Each row's session_date (already the New York
@@ -193,7 +191,7 @@ calendar:
 
 # -----------------------------------------------------------------------------
 # QUARANTINE RECORD (what is stored for each quarantined row)
-# Storage format and folder layout are decided in step 2.4 (curated design).
+# Quarantine file name and storage: decided in step 2.4 (decision 22), set in config/settings.yaml.
 # -----------------------------------------------------------------------------
 quarantine_record:
   keep_all_raw_columns: true       # the row exactly as it was in raw

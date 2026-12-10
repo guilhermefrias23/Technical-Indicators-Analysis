@@ -11,25 +11,29 @@ WHAT THIS SCRIPT DOES, IN ORDER
        b. saves it immediately to the snapshot folder (one compressed file per ticker),
        c. waits a few seconds before moving on to the next ticker.
   4. Writes the list of tickers that failed to data/meta/logs/.
-  5. Marks the snapshot as COMPLETE (every ticker succeeded) or INCOMPLETE.
+  5. Flags STALE tickers (informational only): a saved ticker whose last session is older
+     than the most recent last session of all saved tickers of this snapshot
+     (typically a delisting). Recorded in the manifest; the file is kept.
+  6. Marks the snapshot as COMPLETE (every ticker succeeded) or INCOMPLETE.
      Only COMPLETE snapshots are meant to be used by later steps.
+     STALE tickers do not change this status.
 
 WHAT THIS SCRIPT DOES NOT DO
   - Transform the data, build curated tables or calculate indicators.
   - Delete snapshots of other days or any log file (that belongs to the future
     house-cleaning process).
 
-HOW TO RUN (from the project root folder)
-    python src/ingest/extract_full_snapshot.py
+HOW TO RUN (from the project root folder, inside the venv)
+    .venv/Scripts/python.exe -m src.ingest.extract_full_snapshot
 
+Settings live in config/settings.yaml (sections 'source' and 'ingest').
+Shared helpers live in src/common/.
 The only network traffic is yfinance talking to Yahoo Finance from this machine.
 """
 
 from __future__ import annotations
 
-import json
 import logging
-import os
 import shutil
 import time
 from datetime import datetime, timezone
@@ -38,84 +42,43 @@ from pathlib import Path
 import pandas as pd
 import yfinance as yf
 
+from src.common.files import write_json_file, write_via_temporary_file
+from src.common.paths import logs_folder, raw_dataset_folder, universe_csv_file_path
+from src.common.run_logging import create_run_logger, current_utc_time_as_text
+from src.common.settings import load_project_settings
+from src.common.universe import load_universe_table, select_active_tickers
+
 
 # =============================================================================
-# SETTINGS
-# Change these values here if you want the script to behave differently.
+# SETTINGS (read from config/settings.yaml; change them there)
 # =============================================================================
 
-# The project root is two folders above this file: src/ingest/ -> src/ -> project root.
-project_root_folder = Path(__file__).resolve().parents[2]
-
-universe_csv_file_path = project_root_folder / "config" / "universe.csv"
-raw_data_root_folder = project_root_folder / "data" / "raw"
-logs_folder = project_root_folder / "data" / "meta" / "logs"
+project_settings = load_project_settings()
 
 # Name of the data source, written into every record and into the folder path.
-data_source_name = "yfinance"
+data_source_name = project_settings["source"]["data_source_name"]
 
 # Name of the dataset, written into the folder path (daily price bars).
-dataset_name = "bars_1d"
+dataset_name = project_settings["source"]["dataset_name"]
 
 # Maximum number of download attempts per ticker before giving up and moving on.
-maximum_download_attempts_per_ticker = 10
+maximum_download_attempts_per_ticker = project_settings["ingest"]["maximum_download_attempts_per_ticker"]
 
 # Waiting time after a failed attempt grows with each attempt:
 # attempt 1 -> 5 s, attempt 2 -> 10 s, attempt 3 -> 15 s ... capped at 60 s.
-seconds_to_wait_per_failed_attempt = 5
-maximum_seconds_to_wait_between_attempts = 60
+seconds_to_wait_per_failed_attempt = project_settings["ingest"]["seconds_to_wait_per_failed_attempt"]
+maximum_seconds_to_wait_between_attempts = project_settings["ingest"]["maximum_seconds_to_wait_between_attempts"]
 
 # Pause between two tickers, so we stay gentle with Yahoo and avoid throttling.
-seconds_to_wait_between_tickers = 2
+seconds_to_wait_between_tickers = project_settings["ingest"]["seconds_to_wait_between_tickers"]
 
-
-# =============================================================================
-# STEP 1: READ THE LIST OF TICKERS
-# =============================================================================
-
-def load_active_tickers_from_universe_csv(universe_csv_path: Path) -> list[str]:
-    """
-    Reads universe.csv and returns the tickers whose 'active' column is TRUE.
-
-    The file comes from Excel, so this function also handles:
-      - the invisible BOM character at the start of the file (encoding 'utf-8-sig'),
-      - empty columns without a header,
-      - empty rows at the end of the file.
-    """
-    universe_table = pd.read_csv(
-        universe_csv_path,
-        encoding="utf-8-sig",
-        dtype=str,              # read everything as text, no automatic conversions
-        keep_default_na=False,  # keep empty cells as "" instead of NaN
-    )
-
-    # Drop the columns that have no header (Excel leftovers named "Unnamed: 6", etc.).
-    columns_with_a_real_header = [
-        column_name for column_name in universe_table.columns
-        if not column_name.startswith("Unnamed")
-    ]
-    universe_table = universe_table[columns_with_a_real_header]
-
-    # Remove surrounding spaces from every text cell.
-    universe_table = universe_table.apply(lambda column_values: column_values.str.strip())
-
-    # Drop the rows with no ticker (empty rows at the end of the file).
-    universe_table = universe_table[universe_table["symbol"] != ""]
-
-    # Keep only active tickers. Accepts TRUE, True or true.
-    rows_marked_as_active = universe_table["active"].str.upper() == "TRUE"
-    active_tickers = universe_table.loc[rows_marked_as_active, "symbol"].tolist()
-
-    # Duplicates would mean downloading the same ticker twice; stop and let the user fix the CSV.
-    duplicated_tickers = sorted({ticker for ticker in active_tickers if active_tickers.count(ticker) > 1})
-    if duplicated_tickers:
-        raise ValueError(f"universe.csv has duplicated tickers, please fix: {duplicated_tickers}")
-
-    return active_tickers
+# Folder holding every snapshot of this dataset.
+dataset_snapshots_folder = raw_dataset_folder(data_source_name, dataset_name)
 
 
 # =============================================================================
 # STEP 3a: DOWNLOAD ONE TICKER (WITH RETRIES)
+# (Step 1, reading the tickers, uses src/common/universe.py)
 # =============================================================================
 
 def download_full_history_for_one_ticker(ticker_symbol: str) -> pd.DataFrame:
@@ -238,30 +201,23 @@ def save_raw_table_as_compressed_ndjson_file(raw_table: pd.DataFrame, destinatio
     stops in the middle of writing, you are left with a '.tmp' file, never with
     a half-written file that looks valid.
     """
-    temporary_file_path = destination_file_path.with_name(destination_file_path.name + ".tmp")
-
-    raw_table.to_json(
-        temporary_file_path,
-        orient="records",
-        lines=True,
-        force_ascii=False,
-        double_precision=10,
-        compression="gzip",  # must be explicit: the '.tmp' name hides the '.gz' extension
+    write_via_temporary_file(
+        destination_file_path,
+        lambda temporary_file_path: raw_table.to_json(
+            temporary_file_path,
+            orient="records",
+            lines=True,
+            force_ascii=False,
+            double_precision=10,
+            compression="gzip",  # must be explicit: the '.tmp' name hides the '.gz' extension
+        ),
     )
-
-    os.replace(temporary_file_path, destination_file_path)
 
 
 # =============================================================================
 # STEPS 2, 4 AND 5: SNAPSHOT MANIFEST AND FAILED-TICKERS REPORT
+# (the manifest is written with write_json_file from src/common/files.py)
 # =============================================================================
-
-def write_json_file(content: dict, destination_file_path: Path) -> None:
-    """Writes a dictionary to a JSON file, using the same temporary-file safety as above."""
-    temporary_file_path = destination_file_path.with_name(destination_file_path.name + ".tmp")
-    temporary_file_path.write_text(json.dumps(content, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(temporary_file_path, destination_file_path)
-
 
 def write_failed_tickers_report(failed_tickers_details: list[dict], report_file_path: Path) -> None:
     """
@@ -274,28 +230,30 @@ def write_failed_tickers_report(failed_tickers_details: list[dict], report_file_
     failed_tickers_table.to_csv(report_file_path, index=False, encoding="utf-8-sig")
 
 
-def create_run_logger(run_log_file_path: Path) -> logging.Logger:
-    """Creates a logger that writes to the console and to the run log file at the same time."""
-    run_logger = logging.getLogger("extract_full_snapshot")
-    run_logger.setLevel(logging.INFO)
-    run_logger.handlers.clear()
+def find_stale_tickers(per_ticker_results: dict) -> tuple[str | None, list[str]]:
+    """
+    Looks only at THIS snapshot (no comparison with earlier snapshots).
 
-    message_format = logging.Formatter("%(asctime)s  %(levelname)-7s  %(message)s")
-
-    console_output = logging.StreamHandler()
-    console_output.setFormatter(message_format)
-    run_logger.addHandler(console_output)
-
-    log_file_output = logging.FileHandler(run_log_file_path, encoding="utf-8")
-    log_file_output.setFormatter(message_format)
-    run_logger.addHandler(log_file_output)
-
-    return run_logger
-
-
-def current_utc_time_as_text() -> str:
-    """Current time in UTC, as text like 2026-11-28T19:30:05Z."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    Returns:
+      - the most recent last_session_date among the SAVED tickers (None if none saved),
+      - the SAVED tickers whose last_session_date is older than it (sorted).
+    A stale ticker usually means a delisting (e.g. TECH and AES in snapshot 20261210).
+    """
+    last_session_date_per_saved_ticker = {
+        ticker_symbol: ticker_result["last_session_date"]
+        for ticker_symbol, ticker_result in per_ticker_results.items()
+        if ticker_result["status"] == "SAVED"
+    }
+    if not last_session_date_per_saved_ticker:
+        return None, []
+    # Dates are YYYY-MM-DD text, so text order is date order.
+    most_recent_session_date = max(last_session_date_per_saved_ticker.values())
+    stale_tickers = sorted(
+        ticker_symbol
+        for ticker_symbol, last_session_date in last_session_date_per_saved_ticker.items()
+        if last_session_date < most_recent_session_date
+    )
+    return most_recent_session_date, stale_tickers
 
 
 # =============================================================================
@@ -317,9 +275,7 @@ def clear_and_create_snapshot_folder(snapshot_folder: Path, run_logger: logging.
     script stops with an error and downloads nothing, so old and new files never mix.
     Log files are never touched here.
     """
-    expected_parent_folder = (
-        raw_data_root_folder / f"source={data_source_name}" / f"dataset={dataset_name}"
-    ).resolve()
+    expected_parent_folder = dataset_snapshots_folder.resolve()
 
     folder_is_a_snapshot_folder_of_this_dataset = (
         snapshot_folder.resolve().parent == expected_parent_folder
@@ -358,24 +314,19 @@ def main() -> None:
     snapshot_id = run_started_at_utc.strftime("%Y%m%d")
     run_id = run_started_at_utc.strftime("%Y%m%dT%H%M%SZ")
 
-    snapshot_folder = (
-        raw_data_root_folder
-        / f"source={data_source_name}"
-        / f"dataset={dataset_name}"
-        / f"snapshot_id={snapshot_id}"
-    )
+    snapshot_folder = dataset_snapshots_folder / f"snapshot_id={snapshot_id}"
     logs_folder.mkdir(parents=True, exist_ok=True)
 
     manifest_file_path = snapshot_folder / "_manifest.json"
     run_log_file_path = logs_folder / f"extraction_run_{run_id}.log"
     failed_tickers_report_path = logs_folder / f"failed_tickers_{run_id}.csv"
 
-    run_logger = create_run_logger(run_log_file_path)
+    run_logger = create_run_logger("extract_full_snapshot", run_log_file_path)
     run_logger.info("Run %s started for snapshot %s. Output folder: %s", run_id, snapshot_id, snapshot_folder)
 
     # STEP 1: read the tickers. Done BEFORE clearing the snapshot folder, so a broken
     # universe.csv stops the run without deleting today's existing snapshot.
-    active_tickers = load_active_tickers_from_universe_csv(universe_csv_file_path)
+    active_tickers = select_active_tickers(load_universe_table(universe_csv_file_path))
     run_logger.info("%d active tickers read from %s", len(active_tickers), universe_csv_file_path)
 
     # STEP 2: start from an empty snapshot folder for today (deletes an earlier run of the same day).
@@ -394,6 +345,8 @@ def main() -> None:
         "tickers_succeeded": 0,
         "tickers_failed": 0,
         "failed_tickers": [],
+        "most_recent_session_date": None,
+        "stale_tickers": [],
         "per_ticker_results": {},
     }
     write_json_file(snapshot_manifest, manifest_file_path)
@@ -456,7 +409,23 @@ def main() -> None:
     # STEP 4: failed tickers report.
     write_failed_tickers_report(failed_tickers_details, failed_tickers_report_path)
 
-    # STEP 5: final status. COMPLETE only if every active ticker was saved.
+    # STEP 5: stale tickers (informational, does not change the snapshot status).
+    most_recent_session_date, stale_tickers = find_stale_tickers(snapshot_manifest["per_ticker_results"])
+    snapshot_manifest["most_recent_session_date"] = most_recent_session_date
+    snapshot_manifest["stale_tickers"] = stale_tickers
+    for ticker_symbol, ticker_result in snapshot_manifest["per_ticker_results"].items():
+        if ticker_result["status"] == "SAVED":
+            ticker_result["data_status"] = "STALE" if ticker_symbol in stale_tickers else "CURRENT"
+    for ticker_symbol in stale_tickers:
+        run_logger.warning(
+            "%s: STALE, last session %s while the snapshot's most recent session is %s "
+            "(possible delisting; check it and update universe.csv if needed)",
+            ticker_symbol,
+            snapshot_manifest["per_ticker_results"][ticker_symbol]["last_session_date"],
+            most_recent_session_date,
+        )
+
+    # STEP 6: final status. COMPLETE only if every active ticker was saved.
     snapshot_is_complete = len(failed_tickers_details) == 0
     snapshot_manifest["status"] = "COMPLETE" if snapshot_is_complete else "INCOMPLETE"
     snapshot_manifest["failed_tickers"] = [failure["ticker"] for failure in failed_tickers_details]
@@ -464,9 +433,9 @@ def main() -> None:
     write_json_file(snapshot_manifest, manifest_file_path)
 
     run_logger.info(
-        "Run %s finished, snapshot %s: %s (%d saved, %d failed). Failed tickers report: %s",
+        "Run %s finished, snapshot %s: %s (%d saved, %d failed, %d stale). Failed tickers report: %s",
         run_id, snapshot_id, snapshot_manifest["status"],
-        snapshot_manifest["tickers_succeeded"], snapshot_manifest["tickers_failed"],
+        snapshot_manifest["tickers_succeeded"], snapshot_manifest["tickers_failed"], len(stale_tickers),
         failed_tickers_report_path,
     )
 

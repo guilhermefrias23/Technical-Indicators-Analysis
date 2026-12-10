@@ -24,7 +24,10 @@ inference), **[Guessing]** (not verified).
 # 1. RAW DATA EXTRACTION
 
 **Status: DONE and verified on two real runs (29 Nov 2026).** [Certain]
-**Next phase: transform (raw to quarantine / curated), at the theory stage. No transform code exists.**
+**Next phase: section 2 (Quality and Curated Data Creation), DONE on 10 Dec 2026.**
+Note: this section is the record of phase 1 as it was. Later changes to ingest (shared
+helpers, settings in `config/settings.yaml`, run as a module, stale-ticker check) are in
+section 2; where they differ, section 2 is current (see 2.12).
 
 ## 1.1 Summary
 
@@ -337,3 +340,314 @@ kept and renamed the same way. Values are not modified.
 - **Next phase: TRANSFORM.** Start with the theory of the data-quality checks (what counts as
   a "bad row": nulls, duplicates, negative prices or volume, OHLC consistency, gaps against
   the NYSE calendar). No parameters, thresholds or code before the owner agrees and says "go".
+
+---
+
+# 2. QUALITY AND CURATED DATA CREATION
+
+**Status: DONE and verified on a real run (10 Dec 2026).** [Certain]
+**Next phase: indicators (curated to marts), at the theory stage. No indicator code exists.**
+
+## 2.1 Summary
+
+- Raw data is checked against agreed **data-quality rules** (`config/quality_rules.yaml`),
+  then turned into a **curated layer**: four Parquet tables in `data/curated/`, rebuilt from
+  the latest COMPLETE raw snapshot on every run.
+- A row failing **any** check goes to `data/quarantine/quarantined_rows.csv`, with every raw
+  column and the reason. Nothing is dropped silently: rows read = bars + quarantined rows.
+- Shared code moved to `src/common/`, every setting to `config/settings.yaml`; scripts now
+  run as modules (`python -m src.<folder>.<script>`).
+- Ingest gained a **stale-ticker check** after two tickers (TECH, AES) were delisted.
+- The phase followed six steps, agreed at the start: 2.1 profile the raw data, 2.2 define
+  the checks, 2.3 separate bars from corporate actions, 2.4 design the curated layer,
+  2.5 shared helpers and settings, 2.6 build and test.
+
+## 2.2 Timeline
+
+| When (UTC) | What |
+|---|---|
+| 9 Dec 2026, 17:30 | Phase plan agreed (steps 2.1 to 2.6). |
+| 9 Dec 2026, 17:57 | **Step 2.1:** AAPL profiled (snapshot `20261129`). |
+| 9 Dec 2026, 18:45 to 19:23 | **Step 2.2:** quality rules drafted and agreed; open items closed. |
+| 10 Dec 2026, 09:02 | R17 (trading-day check) validated on all 503 files of `20261129`: 0 rows rejected. |
+| 10 Dec 2026, 09:48 to 10:05 | **Steps 2.3 and 2.4** agreed (design only). |
+| 10 Dec 2026, 10:09 to 10:48 | **Step 2.5:** `src/common/`, `settings.yaml`, ingest refactored; real run `20261210T102640Z` (503 saved). TECH and AES found with 1 row each. |
+| 10 Dec 2026, 11:06 to 11:36 | Stale-ticker check added to ingest; owner set TECH and AES to FALSE; real rerun `20261210T111517Z` (501 saved, 0 stale). |
+| 10 Dec 2026, 11:48 to 12:21 | **Step 2.6:** checks module, transform, tests; real transform run `20261210T121921Z`. |
+| 10 Dec 2026, 14:35 | Open item 8 decided (decision 27). Phase closed. |
+
+## 2.3 Environment changes
+
+| Item | Value |
+|---|---|
+| New packages | `pandas_market_calendars==5.7.1` (+ `exchange-calendars`, `korean_lunar_calendar`, `pyluach`, `toolz`), `PyYAML==6.0.4`, `pyarrow==26.0.1`, `pytest==9.2.0` (+ `colorama`, `iniconfig`, `packaging`, `pluggy`, `pygments`) |
+| `requirements.txt` | 35 pinned packages (refreshed with `Out-File -Encoding ascii` after each install) |
+| `duckdb` | Approved but **deferred** until a step actually uses it |
+
+### Commands (PowerShell, from the project root, always through the venv)
+
+Scripts run **as modules** (dotted path, no `.py`), so they can import `src/common/`:
+```powershell
+.venv/Scripts/python.exe -m src.ingest.extract_full_snapshot
+.venv/Scripts/python.exe -m src.quality.data_profiling
+.venv/Scripts/python.exe -m src.quality.validate_trading_calendar
+.venv/Scripts/python.exe -m src.transform.build_curated
+.venv/Scripts/python.exe -m pytest tests
+```
+
+## 2.4 Folder structure (changes only)
+
+```
+config/
+??? settings.yaml              # every setting (values only)
+??? quality_rules.yaml         # the agreed data-quality checks
+src/
+??? common/                    # paths, settings, snapshots, universe, trading_calendar,
+?                              #   files, run_logging, markdown_tables
+??? quality/                   # data_profiling.py, validate_trading_calendar.py (read-only),
+?                              #   quality_checks.py (the checks)
+??? transform/                 # build_curated.py
+tests/                         # test_quality_checks.py, test_build_curated.py,
+                               #   test_extract_full_snapshot.py
+data/
+??? curated/                   # 4 Parquet tables + _curated_manifest.json
+??? quarantine/                # quarantined_rows.csv
+??? meta/
+    ??? logs/                  # + transform_run_<run_id>.log
+    ??? profiling/             # profiling and calendar-validation reports (.gitkeep added)
+```
+The `.gitkeep` placeholders of `src/common`, `src/transform` and `tests` were removed (real
+files arrived).
+
+## 2.5 Step 2.1: profiling (evidence before rules)
+
+- **Why:** rules written without looking at the data set blind thresholds. A read-only
+  profiling of **AAPL only** was run (owner: exploratory, not extended to other tickers).
+- Script `src/quality/data_profiling.py`; report
+  `data/meta/profiling/data_profiling_AAPL_20261129.md` (sections A to L).
+- **Findings on AAPL** (11,583 rows, 1980-12-12 to 2026-11-27) [Certain]:
+  - no nulls, duplicates, weekend dates, OHLC violations, or prices of zero or below;
+  - one row with **zero volume** (1981-08-10, open = high = low = close): a day without trades;
+  - gaps of 5 to 7 days are real closures (9/11, Ford mourning day 2007, Hurricane Sandy);
+  - the `adj_close / close` ratio "decreases" 5,574 times, all by about 1e-6: float32 rounding;
+  - **`close` is split-adjusted** (no split date among the largest moves); dividends are in
+    split-adjusted units;
+  - the largest move (-51.9% on 2000-09-29) is a real event.
+
+## 2.6 Step 2.2: the data-quality rules (`config/quality_rules.yaml`)
+
+- **General policy:** a row failing **any** check goes to quarantine (decision 18); **no
+  plausibility checks** (yfinance values are trusted, decision 17); no numeric tolerance.
+- **File-level checks** (a failure **stops the whole run**, decision 20):
+  F01 snapshot COMPLETE, F02 file readable, F03 row count = manifest, F04 required columns present.
+- **Row-level checks:**
+
+| Id | Check |
+|---|---|
+| R01 | required values present and not null |
+| R02 | numeric columns are JSON numbers (not text, not true/false) |
+| R03 | volume is a JSON integer |
+| R04 | text columns are JSON strings |
+| R05 | ticker = file name, and active in `universe.csv` |
+| R06 | `session_date` is exactly `YYYY-MM-DD` and a real date |
+| R07 | `source` = `yfinance` |
+| R08 | `fetched_at_utc` is exactly `YYYY-MM-DDTHH:MM:SSZ` and real |
+| R09 | prices > 0 |
+| R10 | volume >= 0 (**zero accepted**) |
+| R11 / R12 | dividends / stock_splits >= 0 |
+| R13 | high >= low |
+| R14 / R15 | low <= open <= high; low <= close <= high |
+| R16 | **dropped** (`adj_close <= close`); the id is not reused |
+| R17 | `session_date` is an NYSE trading day |
+| R18 | `session_date` <= date of `fetched_at_utc` |
+| D01 | one row per (ticker, session_date); **every copy** of a duplicate is quarantined |
+
+- **Trading calendar** (decision 19): `pandas_market_calendars`, NYSE, **fixed start
+  1962-01-02** (the earliest date in the data; a 50-year window would have cut 85 tickers).
+  Python's built-in `calendar` was rejected (weekdays only, no NYSE holidays).
+  **One direction only:** each row must fall on a trading day; a trading day without a row
+  is not an error and is not reported.
+- **R17 validation:** `src/quality/validate_trading_calendar.py` on all 503 files of
+  `20261129`: **0 of 4,402,125 rows rejected**; the 16,336 distinct dates equal the 16,336
+  NYSE trading days exactly. Repeated on `20261210`: 0 rejected, 16,344 days. [Certain]
+
+## 2.7 Steps 2.3 and 2.4: curated design
+
+- **Bars and corporate actions are separated by column, after the checks** (decision 21):
+  the whole raw row is checked first; a passing row feeds both tables.
+- **Tables** (one Parquet file each in `data/curated/`, overwritten every run, decision 22):
+
+| Table | Columns | Source |
+|---|---|---|
+| `fact_bars` | ticker, session_date, open, high, low, close, adj_close, volume, snapshot_id | passing rows |
+| `fact_corporate_actions` | ticker, ex_date, action_type (`dividend` / `split`), value, snapshot_id | one row per non-zero value of a passing row (long format) |
+| `dim_instrument` | symbol, name, sector, subsector, active, added_on | every row of `universe.csv` (inactive included) |
+| `dim_date` | session_date, year, quarter, month, day, weekday, iso_week | NYSE trading days, 1962-01-02 to the last session |
+
+- **Types:** prices float64 as read (no rounding), volume int64, dates as Parquet dates,
+  `active` boolean. Dividends stored as Yahoo gives them (split-adjusted units); a split's
+  value is its ratio (e.g. 2.0); the date of an action is its ex-date.
+- **Quarantine:** `data/quarantine/quarantined_rows.csv` (CSV for easy debugging, owner
+  choice), overwritten every run, always written (header only if empty). Columns: every raw
+  column + `snapshot_id, failed_check_ids, failure_reasons, quarantined_at_utc`.
+  Note: CSV does not keep types; trust `failed_check_ids`, not how a value looks.
+- **`_curated_manifest.json`:** snapshot_id, run_id, rows per table, quarantined rows,
+  failures per check.
+
+## 2.8 Step 2.5: shared code and settings (decision 23)
+
+- **Problem solved:** every script had its own copy of paths, the snapshot finder and the
+  settings; the calendar start was written twice. Copies drift apart over time.
+- **`src/common/`:** `paths` (every folder, pathlib), `settings` (loads `settings.yaml`),
+  `snapshots` (latest COMPLETE snapshot, raw reader), `universe` (all rows + active filter),
+  `trading_calendar`, `files` (write `.tmp` then rename), `run_logging`, `markdown_tables`.
+- **`config/settings.yaml`:** sections `source`, `ingest` (retry settings), `calendar`
+  (NYSE, 1962-01-02), `curated` and `quarantine` (file names), `profiling`.
+  The calendar start lives **only** here; `quality_rules.yaml` points to it.
+- **Run as modules** (option a). Rejected: an installable package (`pip install -e .` writes
+  a machine-specific path into `requirements.txt`) and `sys.path` lines in each script.
+- **Ingest refactored** to use them, behaviour unchanged. Verified: the profiling and
+  calendar reports regenerated on `20261129` were **identical** to the earlier ones, and a
+  real ingest run produced a COMPLETE snapshot with the same format.
+
+## 2.9 Stale-ticker check in ingest (decision 24)
+
+- **What happened:** in run `20261210T102640Z`, **TECH and AES returned 1 row each** (were
+  9,520 and 8,920). They were **delisted**. The snapshot was still COMPLETE, because a
+  non-empty response counts as success.
+- **Owner's first idea, a "no rows" check, was not enough:** the files were not empty, and
+  an empty response cannot be told from throttling, so it stays a FAILURE (10 attempts).
+- **The check:** a SAVED ticker whose `last_session_date` is older than the most recent
+  `last_session_date` of all SAVED tickers **in the same snapshot** is flagged `STALE`
+  (no thresholds, no comparison with previous snapshots, owner requirement).
+  Informational: the file is kept and the snapshot can still be COMPLETE.
+- **Manifest fields added:** `most_recent_session_date`, `stale_tickers`, and per ticker
+  `data_status` (`CURRENT` / `STALE`). A stale ticker is also logged as a WARNING.
+- **Proof:** on the old `20261210` manifest it flagged exactly AES and TECH; on `20261129`
+  nothing.
+- **Owner action:** TECH and AES set to `active = FALSE` in `universe.csv`; snapshot
+  `20261210` re-extracted (run `20261210T111517Z`): **COMPLETE, 501 saved, 0 failed, 0 stale,
+  4,387,693 rows**. Workflow from now on: a STALE warning, the owner checks yfinance, sets
+  `active = FALSE` if delisted.
+
+## 2.10 Step 2.6: build and test (decision 26)
+
+- `src/quality/quality_checks.py`: the checks as functions. At start, the run **stops if
+  the check ids in `quality_rules.yaml` differ from the code**. A missing value fails R01
+  only, a wrong type R02 to R04 only; the other checks evaluate only valid values (one
+  reason per bad value).
+- `src/transform/build_curated.py`: latest COMPLETE snapshot, file checks (stop on
+  failure), row checks, split into tables, dimensions, **reconciliation** (rows read =
+  fact_bars + quarantined, otherwise stop). Nothing is written before that; then all outputs
+  are written as `.tmp` and renamed, the curated manifest last.
+- `added_on` in `universe.csv` is accepted as `YYYY-MM-DD` or `DD/MM/YYYY` (decision 25),
+  because Excel rewrote all 503 values as `27/11/2026`.
+- **Tests:** 29 pytest tests on made-up data, all passing (each check, zero volume
+  accepted, duplicates, NYSE holidays, a dividend and split on the same day giving 2 rows,
+  both `added_on` formats, stop on file failure with nothing written, header-only
+  quarantine, stale-ticker check).
+
+## 2.11 Run results (evidence)
+
+Transform run `20261210T121921Z` on snapshot `20261210` (about 2 minutes): [Certain]
+
+| What | Result |
+|---|---|
+| Rows read from raw | 4,387,693 (501 tickers) |
+| `fact_bars` | 4,387,691 rows, 1962-01-02 to 2026-12-09, no duplicate (ticker, date), 112 MB |
+| Quarantined | **2 rows** (below) |
+| `fact_corporate_actions` | 50,893 (49,390 dividends, 1,503 splits) |
+| `dim_instrument` | 503 rows (TECH and AES kept, inactive) |
+| `dim_date` | 16,344 trading days |
+
+- AAPL's 5 splits appear with the right dates and ratios (2, 2, 2, 7, 4).
+- Quarantined rows:
+  - **HUBB 1977-08-08 (R01):** a 4:3 split row with **no prices**. Its split is therefore not
+    in `fact_corporate_actions` (decision 27, option A: accepted).
+  - **HUBB 2021-05-05 (R14):** open 195.98 below low 196.21 (a Yahoo data error).
+- Reports kept: `data_profiling_AAPL_<snapshot>.md` and
+  `trading_calendar_validation_<snapshot>.md` for `20261129` and `20261210`.
+
+## 2.12 Decisions taken or changed in this phase
+
+(Full decisions log: AGENTS.md section 4.)
+
+| # | Decision | Rejected alternatives |
+|---|---|---|
+| 17 | No plausibility checks | Flagging or quarantining large moves |
+| 18 | A row failing any check goes to quarantine | Flag-only severity levels |
+| 19 | NYSE calendar from `pandas_market_calendars`, fixed start 1962-01-02, one-direction check | Built-in `calendar`; 50-year window; start recomputed each run |
+| 20 | File-level failure stops the run; zero volume accepted; R16 dropped | Quarantine the whole file; skip the ticker and reuse old data (`EVOLUTIONS.md` E2) |
+| 21 | Bars and actions separated by column, after the checks | Separating before the checks; two action tables |
+| 22 | One Parquet per table, overwritten; quarantine as CSV | File per ticker; versions per snapshot; Parquet quarantine |
+| 23 | `src/common/`, `settings.yaml`, run as modules | Copies per script; installable package; `sys.path` |
+| 24 | Stale-ticker check in ingest (informational) | Zero-rows check; comparing snapshots |
+| 25 | `added_on` accepted in two formats | Forcing ISO text |
+| 26 | Transform implementation (all-or-nothing, YAML/code id check) | Check logic inside the transform; writing per ticker |
+| 27 | Price-less corporate-action rows stay in quarantine | Extracting actions before checks; an "action-only" exception |
+
+**Supersedes section 1** where they differ [Certain]:
+- Run commands: `python src/ingest/extract_full_snapshot.py` became
+  `.venv/Scripts/python.exe -m src.ingest.extract_full_snapshot` (1.3).
+- Ingest settings moved from the top of the script to `config/settings.yaml` (1.6).
+- Ingest steps: a "flag STALE tickers" step was added before the final status (1.6).
+- Manifest: new fields `most_recent_session_date`, `stale_tickers`, `data_status` (1.6).
+- `universe.csv`: 501 active, 2 inactive (TECH, AES); `added_on` stored as `27/11/2026` (1.5).
+- Folder structure: see 2.4 (1.4).
+
+## 2.13 Accepted risks and known limitations
+
+- **HUBB 1977-08-08 split** is missing from `fact_corporate_actions` (decision 27). Prices
+  are not affected: Yahoo's `close` / `adj_close` already carry the adjustment.
+- **Profiling covered AAPL only** (owner decision); other tickers were checked only through
+  the rules (and the full-universe R17 validation).
+- **Stale check limitation:** if every ticker stopped on the same day, nothing is flagged.
+- **R05** quarantines all rows of a ticker that is in a snapshot but no longer active in
+  `universe.csv` (visible, intentional).
+- **Quarantine CSV** does not keep JSON types (a text "123.4" looks like a number).
+- Extra raw columns yfinance might add are kept in raw and quarantine, not in `fact_bars`.
+- `fact_bars.parquet` is 112 MB (estimate was "tens of MB"); reads fine.
+- Snapshots `20261129` and `20261210` both stay on disk (house-cleaning is later, decision 13).
+
+## 2.14 Corrections and clarifications (do NOT reintroduce)
+
+| # | Wrong / old state | Correct state | Why |
+|---|---|---|---|
+| C13 | "Use Python's `calendar` package for the trading calendar" | `pandas_market_calendars` (NYSE) | The built-in module has no exchange holidays |
+| C14 | "A 50-year calendar window" | Fixed start 1962-01-02 | 85 tickers start before 1976 |
+| C15 | "A file with no rows should be an accepted status" | Empty response stays a FAILURE; delistings are caught by the STALE check | Empty is indistinguishable from throttling; TECH/AES had 1 row, not 0 |
+| C16 | `quality_rules.yaml` had `action_on_failure` inside the list of file checks (invalid YAML) | `file_level_checks: {action_on_failure, checks: [...]}` | Found when PyYAML was installed (step 2.5); no rule changed |
+| C17 | `validate_trading_calendar.py` imported helpers from `data_profiling.py` | Both import from `src/common/` | A one-off script must not be a dependency |
+| C18 | "No price-less corporate-action rows exist" (step 2.3, from AAPL only) | One exists: HUBB 1977-08-08 | AAPL is not representative of every ticker |
+| C19 | AGENTS.md section 7 said snapshot `20261129` came from run `20261129T144640Z` | It comes from run 2 (`20261129T173344Z`), which replaced run 1 (as section 1.8 says). **Confirmed by the owner; AGENTS.md section 7 fixed** | Flagged at the start of this phase |
+
+## 2.15 Files changed or created in this phase
+
+| File | Change |
+|---|---|
+| `src/quality/data_profiling.py` | Created (step 2.1), later refactored to `src/common/` |
+| `src/quality/validate_trading_calendar.py` | Created (R17 validation), later refactored |
+| `src/quality/quality_checks.py` | Created (step 2.6) |
+| `src/transform/build_curated.py` | Created (step 2.6) |
+| `src/common/*.py` (8 modules) | Created (step 2.5) |
+| `src/ingest/extract_full_snapshot.py` | Refactored to `src/common/` and `settings.yaml`; stale-ticker check added |
+| `config/quality_rules.yaml` | Written (step 2.2), fixed to valid YAML, calendar moved to settings |
+| `config/settings.yaml` | Filled (step 2.5) |
+| `config/universe.csv` | TECH and AES set to FALSE (owner) |
+| `tests/*.py` (3 files) | Created (step 2.6) |
+| `requirements.txt` | Refreshed after each install (35 packages) |
+| `AGENTS.md` | Decisions 17 to 27; sections 3, 5, 6, 7, 9, 10, 11 updated |
+| `EVOLUTIONS.md` | Entry E2 (skip a corrupted ticker and reuse its last good data) |
+| `data/meta/profiling/.gitkeep` | Created |
+| `.gitkeep` in `src/common`, `src/transform`, `tests` | Removed |
+
+## 2.16 Where we stopped
+
+- Quality and curated data creation: **finished, verified, documented.** Pending only the
+  owner's commit.
+- Open items (AGENTS.md section 10): missing-day handling per indicator; scheduling
+  (deferred); house-cleaning (later); `README.md` is empty.
+- **Next phase: INDICATORS** (curated to marts). Start with theory: which price each
+  indicator uses (close vs adj_close; range indicators need adjusted high/low), how missing
+  days (quarantined rows) are handled per indicator, warm-up periods, and the storage format
+  in `data/marts/`. No parameters or code before the owner agrees and says "go".

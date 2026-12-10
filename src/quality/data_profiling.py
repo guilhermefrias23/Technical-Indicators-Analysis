@@ -30,36 +30,39 @@ WHAT THIS SCRIPT DOES NOT DO
   - Modify the raw file.
 
 HOW TO RUN (from the project root folder, inside the venv)
-    .venv/Scripts/python.exe src/quality/data_profiling.py
+    .venv/Scripts/python.exe -m src.quality.data_profiling
+
+The ticker and the top-list size are set in config/settings.yaml (section 'profiling').
 """
 
 from __future__ import annotations
 
-import gzip
-import json
 from datetime import datetime, timezone
-from pathlib import Path
 
 import pandas as pd
 
+from src.common.files import write_text_file
+from src.common.markdown_tables import format_value_for_report, table_as_markdown
+from src.common.paths import path_relative_to_project, profiling_reports_folder, raw_dataset_folder
+from src.common.settings import load_project_settings
+from src.common.snapshots import find_latest_complete_snapshot_folder, read_raw_records_as_stored
+
 
 # =============================================================================
-# SETTINGS
+# SETTINGS (read from config/settings.yaml; change them there)
 # =============================================================================
 
-# The project root is two folders above this file: src/quality/ -> src/ -> project root.
-project_root_folder = Path(__file__).resolve().parents[2]
+project_settings = load_project_settings()
 
-raw_dataset_folder = (
-    project_root_folder / "data" / "raw" / "source=yfinance" / "dataset=bars_1d"
+dataset_snapshots_folder = raw_dataset_folder(
+    project_settings["source"]["data_source_name"], project_settings["source"]["dataset_name"]
 )
-profiling_reports_folder = project_root_folder / "data" / "meta" / "profiling"
 
 # The ticker whose raw file is profiled.
-ticker_to_profile = "AAPL"
+ticker_to_profile = project_settings["profiling"]["ticker_to_profile"]
 
 # How many rows to show in the "largest" lists (gaps, moves, ratio decreases).
-number_of_rows_in_top_lists = 10
+number_of_rows_in_top_lists = project_settings["profiling"]["number_of_rows_in_top_lists"]
 
 # Columns the extraction script is expected to write (AGENTS.md section 7).
 expected_raw_columns = [
@@ -71,72 +74,8 @@ columns_expected_to_hold_one_value = ["ticker", "source", "fetched_at_utc"]
 
 
 # =============================================================================
-# STEP 1: FIND THE MOST RECENT COMPLETE SNAPSHOT
-# =============================================================================
-
-def find_latest_complete_snapshot_folder(dataset_folder: Path) -> tuple[Path, dict]:
-    """
-    Returns the most recent 'snapshot_id=...' folder whose manifest says COMPLETE,
-    together with the manifest content. Folders without a manifest, or with status
-    IN_PROGRESS / INCOMPLETE, are ignored.
-    """
-    snapshot_folders_newest_first = sorted(
-        (folder for folder in dataset_folder.glob("snapshot_id=*") if folder.is_dir()),
-        key=lambda folder: folder.name,
-        reverse=True,
-    )
-    for snapshot_folder in snapshot_folders_newest_first:
-        manifest_file_path = snapshot_folder / "_manifest.json"
-        if not manifest_file_path.is_file():
-            continue
-        manifest_content = json.loads(manifest_file_path.read_text(encoding="utf-8"))
-        if manifest_content.get("status") == "COMPLETE":
-            return snapshot_folder, manifest_content
-    raise FileNotFoundError(f"No COMPLETE snapshot found in {dataset_folder}")
-
-
-# =============================================================================
-# STEP 2: READ THE RAW FILE AS STORED
-# =============================================================================
-
-def read_raw_records_as_stored(raw_file_path: Path) -> list[dict]:
-    """Parses every NDJSON line into a Python dict, with no type conversion."""
-    raw_records_as_stored = []
-    with gzip.open(raw_file_path, "rt", encoding="utf-8") as raw_file:
-        for line_text in raw_file:
-            if line_text.strip():
-                raw_records_as_stored.append(json.loads(line_text))
-    return raw_records_as_stored
-
-
-# =============================================================================
-# REPORT HELPERS
-# =============================================================================
-
-def format_value_for_report(value) -> str:
-    """Shows values as stored: 'null' for nulls, full precision for numbers."""
-    if value is None or (isinstance(value, float) and pd.isna(value)):
-        return "null"
-    if isinstance(value, pd.Timestamp):
-        return value.strftime("%Y-%m-%d")
-    return str(value)
-
-
-def table_as_markdown(table: pd.DataFrame) -> str:
-    """Renders a small table as Markdown (avoids the extra 'tabulate' dependency)."""
-    if table.empty:
-        return "_(no rows)_"
-    header_line = "| " + " | ".join(str(column) for column in table.columns) + " |"
-    separator_line = "|" + "---|" * len(table.columns)
-    body_lines = [
-        "| " + " | ".join(format_value_for_report(value) for value in row) + " |"
-        for row in table.itertuples(index=False)
-    ]
-    return "\n".join([header_line, separator_line, *body_lines])
-
-
-# =============================================================================
 # STEP 3: THE MEASUREMENTS (one function per report section)
+# (Steps 1 and 2, finding the snapshot and reading the file, use src/common/snapshots.py)
 # =============================================================================
 
 def section_a_schema(raw_records_as_stored: list[dict]) -> str:
@@ -446,7 +385,7 @@ def section_l_single_value_columns(raw_table: pd.DataFrame) -> str:
 
 def main() -> None:
     # Step 1: locate the data.
-    snapshot_folder, manifest_content = find_latest_complete_snapshot_folder(raw_dataset_folder)
+    snapshot_folder, manifest_content = find_latest_complete_snapshot_folder(dataset_snapshots_folder)
     snapshot_id = manifest_content["snapshot_id"]
     raw_file_path = snapshot_folder / f"{ticker_to_profile}.ndjson.gz"
 
@@ -462,7 +401,7 @@ def main() -> None:
             f"# Data profiling report: {ticker_to_profile}",
             "",
             f"- Snapshot: `{snapshot_id}` (manifest status {manifest_content['status']})",
-            f"- File: `{raw_file_path.relative_to(project_root_folder).as_posix()}`",
+            f"- File: `{path_relative_to_project(raw_file_path)}`",
             f"- Generated at (UTC): "
             f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}",
             "- Read-only: no thresholds, no pass/fail. Counts and lists only.",
@@ -489,9 +428,9 @@ def main() -> None:
     report_file_path = (
         profiling_reports_folder / f"data_profiling_{ticker_to_profile}_{snapshot_id}.md"
     )
-    report_file_path.write_text(report_text, encoding="utf-8")
+    write_text_file(report_text, report_file_path)
     print(report_text)
-    print(f"Report saved to {report_file_path.relative_to(project_root_folder).as_posix()}")
+    print(f"Report saved to {path_relative_to_project(report_file_path)}")
 
 
 if __name__ == "__main__":

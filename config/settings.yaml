@@ -1,0 +1,45 @@
+# =============================================================================
+# PROJECT SETTINGS (step 2.5, decision 23 in AGENTS.md)
+# Values only. Folder paths are built in code with pathlib (src/common/paths.py).
+# Read through src/common/settings.py.
+# =============================================================================
+
+# Data source and dataset names: used in the raw folder path
+# (data/raw/source=<data_source_name>/dataset=<dataset_name>/) and in every raw record.
+source:
+  data_source_name: yfinance
+  dataset_name: bars_1d
+
+# Extraction (src/ingest/extract_full_snapshot.py).
+ingest:
+  # Maximum number of download attempts per ticker before giving up and moving on.
+  maximum_download_attempts_per_ticker: 10
+  # Wait after a failed attempt = this value x attempt number, capped at the maximum below.
+  seconds_to_wait_per_failed_attempt: 5
+  maximum_seconds_to_wait_between_attempts: 60
+  # Pause between two tickers, to stay gentle with Yahoo and avoid throttling.
+  seconds_to_wait_between_tickers: 2
+
+# Trading calendar (decision 19): used by quality check R17 and by dim_date.
+calendar:
+  exchange_calendar_name: NYSE
+  # Fixed start for the whole project: the earliest session_date found in the raw data.
+  calendar_start_date: "1962-01-02"
+
+# Curated layer file names, inside data/curated/ (decision 22).
+curated:
+  fact_bars_file_name: fact_bars.parquet
+  fact_corporate_actions_file_name: fact_corporate_actions.parquet
+  dim_instrument_file_name: dim_instrument.parquet
+  dim_date_file_name: dim_date.parquet
+
+# Quarantine file name, inside data/quarantine/ (decision 22).
+quarantine:
+  quarantined_rows_file_name: quarantined_rows.csv
+
+# Read-only diagnostic scripts in src/quality/.
+profiling:
+  # The ticker whose raw file data_profiling.py profiles.
+  ticker_to_profile: AAPL
+  # How many rows to show in the "largest" lists of the profiling report.
+  number_of_rows_in_top_lists: 10

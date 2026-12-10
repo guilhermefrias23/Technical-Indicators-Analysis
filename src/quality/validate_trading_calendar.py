@@ -5,7 +5,7 @@ on EVERY raw file, before R17 is locked (step 2.2 of the transform phase).
 WHAT THIS SCRIPT DOES, IN ORDER
   1. Finds the most recent raw snapshot whose _manifest.json status is COMPLETE.
   2. Builds the NYSE trading calendar with pandas_market_calendars, from the fixed project
-     start (1962-01-02, config/quality_rules.yaml) to the last session_date in the snapshot.
+     start (config/settings.yaml, section 'calendar') to the last session_date in the snapshot.
   3. Reads the session_date and volume of every row of every ticker file.
   4. Lists the rows that R17 WOULD quarantine:
        - rows dated on a day the NYSE was closed,
@@ -17,41 +17,44 @@ WHAT THIS SCRIPT DOES NOT DO
   - Check the other direction (trading days without a row): not a check (decision 19).
 
 HOW TO RUN (from the project root folder, inside the venv)
-    .venv/Scripts/python.exe src/quality/validate_trading_calendar.py
+    .venv/Scripts/python.exe -m src.quality.validate_trading_calendar
+
+The exchange and the calendar start are set in config/settings.yaml (section 'calendar').
 """
 
 from __future__ import annotations
 
-import gzip
-import json
 from collections import defaultdict
 from datetime import datetime, timezone
 
 import pandas as pd
-import pandas_market_calendars as market_calendars
 
-# Same folder as this script, so the import works when the script is run directly.
-from data_profiling import (
-    find_latest_complete_snapshot_folder,
-    profiling_reports_folder,
-    project_root_folder,
-    raw_dataset_folder,
-    table_as_markdown,
+from src.common.files import write_text_file
+from src.common.markdown_tables import table_as_markdown
+from src.common.paths import path_relative_to_project, profiling_reports_folder, raw_dataset_folder
+from src.common.settings import load_project_settings
+from src.common.snapshots import find_latest_complete_snapshot_folder, read_raw_records_as_stored
+from src.common.trading_calendar import trading_days_as_text
+
+
+# =============================================================================
+# SETTINGS (read from config/settings.yaml; change them there)
+# =============================================================================
+
+project_settings = load_project_settings()
+
+dataset_snapshots_folder = raw_dataset_folder(
+    project_settings["source"]["data_source_name"], project_settings["source"]["dataset_name"]
 )
 
-
-# =============================================================================
-# SETTINGS
-# =============================================================================
-
-# Fixed calendar start agreed with the owner (config/quality_rules.yaml, decision 19).
-calendar_start_date_text = "1962-01-02"
-exchange_calendar_name = "NYSE"
+# Fixed calendar start agreed with the owner (decision 19).
+calendar_start_date_text = project_settings["calendar"]["calendar_start_date"]
+exchange_calendar_name = project_settings["calendar"]["exchange_calendar_name"]
 
 
 def main() -> None:
     # Step 1: locate the data.
-    snapshot_folder, manifest_content = find_latest_complete_snapshot_folder(raw_dataset_folder)
+    snapshot_folder, manifest_content = find_latest_complete_snapshot_folder(dataset_snapshots_folder)
     snapshot_id = manifest_content["snapshot_id"]
     ticker_file_paths = sorted(snapshot_folder.glob("*.ndjson.gz"))
 
@@ -61,26 +64,17 @@ def main() -> None:
     total_rows_read = 0
     for ticker_file_path in ticker_file_paths:
         ticker_symbol = ticker_file_path.name.removesuffix(".ndjson.gz")
-        with gzip.open(ticker_file_path, "rt", encoding="utf-8") as ticker_file:
-            for line_text in ticker_file:
-                if not line_text.strip():
-                    continue
-                record = json.loads(line_text)
-                rows_per_session_date[record["session_date"]].append(
-                    (ticker_symbol, record.get("volume"))
-                )
-                total_rows_read += 1
+        for record in read_raw_records_as_stored(ticker_file_path):
+            rows_per_session_date[record["session_date"]].append(
+                (ticker_symbol, record.get("volume"))
+            )
+            total_rows_read += 1
     last_session_date_text = max(rows_per_session_date)
 
-    # Step 2: NYSE trading days. valid_days() returns midnight timestamps; only the
-    # calendar day is kept, so it compares with session_date as plain YYYY-MM-DD text.
-    nyse_calendar = market_calendars.get_calendar(exchange_calendar_name)
-    nyse_trading_days_text = {
-        trading_day.strftime("%Y-%m-%d")
-        for trading_day in nyse_calendar.valid_days(
-            start_date=calendar_start_date_text, end_date=last_session_date_text
-        )
-    }
+    # Step 2: exchange trading days, as YYYY-MM-DD text like session_date.
+    nyse_trading_days_text = set(
+        trading_days_as_text(exchange_calendar_name, calendar_start_date_text, last_session_date_text)
+    )
 
     # Step 4: dates R17 would reject, one line per date.
     rejected_dates_summary = []
@@ -143,9 +137,9 @@ def main() -> None:
     ])
     profiling_reports_folder.mkdir(parents=True, exist_ok=True)
     report_file_path = profiling_reports_folder / f"trading_calendar_validation_{snapshot_id}.md"
-    report_file_path.write_text(report_text, encoding="utf-8")
+    write_text_file(report_text, report_file_path)
     print(report_text)
-    print(f"Report saved to {report_file_path.relative_to(project_root_folder).as_posix()}")
+    print(f"Report saved to {path_relative_to_project(report_file_path)}")
 
 
 if __name__ == "__main__":
