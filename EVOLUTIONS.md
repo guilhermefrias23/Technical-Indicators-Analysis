@@ -91,3 +91,21 @@ How the transform would work:
 - To discuss before implementing: where the date lives (for example a column in
   `config/universe.csv`), who sets it, and whether indicators start at that date or are only
   hidden before it.
+
+---
+
+## E4. App that pulls the data (intended by the owner)
+
+### Current behaviour (decided)
+- Charts and dashboards are standalone HTML files in `reports/`. No Python runs once they are
+  open, so custom settings can only be calculated when the chart is generated.
+
+### Intended evolution (form not decided, not implemented)
+1. An app, in whatever form, reads the data and shows charts and indicators.
+2. The user can change the ticker, the date range and the indicator settings interactively.
+
+- **Fixed condition:** the basis of the calculations does not change (decision 40 in
+  AGENTS.md). The app uses the same indicator functions, always on the full history, and the
+  date range only filters what is shown.
+- To discuss before implementing: the form of the app, and whether it runs only on the local
+  machine.
