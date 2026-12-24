@@ -72,3 +72,22 @@ How the transform would work:
     record, per ticker, which `snapshot_id` its data comes from.
   - Indicators and dashboards would need to show that the ticker's data is older
     (freshness badge per ticker, not per run).
+
+---
+
+## E3. "Reliable from" date per ticker
+
+### Current behaviour (decided)
+- Irregular source data is kept as delivered (decision 32 in AGENTS.md). Indicators are
+  calculated over the whole history, including early years with frozen or thinly traded prices.
+
+### Possible evolution (not implemented)
+1. Each ticker gets a date from which its data is considered reliable (known cases on
+   snapshot `20261210`: HUBB 1994-10-31, AIG 1985, AMCR 2019-06-11, FERG 2021-03-08,
+   SW 2024-07-08).
+2. Charts, signals and any backtest ignore the data before that date.
+
+- Benefit: no meaningless signals in the early history of these tickers.
+- To discuss before implementing: where the date lives (for example a column in
+  `config/universe.csv`), who sets it, and whether indicators start at that date or are only
+  hidden before it.

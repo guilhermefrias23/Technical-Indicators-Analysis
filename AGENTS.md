@@ -154,6 +154,16 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 25 | **`added_on` in `universe.csv` may be `YYYY-MM-DD` or `DD/MM/YYYY`** (Excel rewrites it); the code building `dim_instrument` accepts both | Forcing the owner to keep ISO text | Excel re-saves dates in the local format |
 | 26 | **Transform implementation (step 2.6):** checks in `src/quality/quality_checks.py`, run in `src/transform/build_curated.py`. The run stops if the check ids of `quality_rules.yaml` differ from the code, on any file-level failure, or if rows read != `fact_bars` + quarantined. Nothing is written before all checks and the reconciliation pass; outputs go to `.tmp`, then are all renamed, `data/curated/_curated_manifest.json` last (snapshot_id, run_id, rows per table, failures per check). `dim_date` = trading days only (`session_date, year, quarter, month, day, weekday, iso_week`). Types: prices float64 as read, volume int64, dates as Parquet dates, `active` boolean. `quarantined_rows.csv` always written (header only if empty). A missing/null value fails R01 only and a wrong type R02 to R04 only; other checks evaluate only valid values. `duckdb` deferred until a step uses it | Check logic inside the transform script; writing files ticker by ticker | Testable checks; all-or-nothing outputs; one reason per bad value |
 | 27 | **Price-less corporate-action rows stay in quarantine** (option A): a raw row with a dividend/split but no prices fails R01 and goes to quarantine whole; its action is NOT in `fact_corporate_actions` (only case today: HUBB 1977-08-08, 4:3 split) | (B) extracting actions from every row before the price checks; (C) an "action-only row" exception | Very minor (1 row in 4.39M); prices are unaffected (Yahoo's close/adj_close already carry the adjustment); the row stays visible in quarantine |
+| 28 | **Indicator scope (phase 3).** Trend: SMA, EMA, MACD, ADX (with +DI/-DI, one indicator), Parabolic SAR, Ichimoku. Momentum: RSI, Stochastic, CCI, ROC. Volatility: Bollinger Bands, ATR, Keltner Channels, historical volatility. Volume: OBV, MFI, Accumulation/Distribution, Chaikin Money Flow. Structure: 52-week high/low, swing highs/lows, support/resistance (decision 37). Daily bars only, no weekly view for now. Relative strength and breadth are **deferred** | Implied volatility (needs option prices); Williams %R (equals raw Stochastic %K - 100); excluding the volume group (only VWAP needs intraday data, decision 16) | Avoids duplicate indicators and false confluence |
+| 29 | **Price basis per indicator.** Dividend-adjusted prices for everything except structure: `adj_close` for close-only indicators; high and low multiplied by `adj_close / close` for indicators that use them. Volume as delivered by Yahoo. Structure uses split-adjusted prices (`high`, `low`, `close` as stored). Chart candles must use the same basis as their overlays | Unadjusted close everywhere | An ex-dividend drop is not a market move. Volume checked on AAPL's 5 splits (snapshot `20261210`): already split-adjusted |
+| 30 | **Missing days in moving averages (SMA, EMA, and MACD, which is built from EMAs):** use the last N **available** days. No value is stored on the missing day itself. The indicator run reports missing days per ticker (information only, blocks nothing). Zero-volume rows stay in the averages | Averaging the N-1 days left; blank until the window is clean; repeating the previous close (invents a price) | Every value comes from a real price and the distortion is small. Snapshot `20261210`: 123 missing days in total (HUBB 122, LMT 1), only 1 since 2000 |
+| 31 | **ADX, Parabolic SAR, Ichimoku:** missing days follow decision 30 (use the available days). On frozen prices, ADX is **blank** when the price did not move at all in the whole window; SAR and Ichimoku are calculated normally. Ichimoku values are stored on the day they are calculated (shifted only when drawing) and the lagging line is not stored | Calculating ADX on frozen prices; storing shifted Ichimoku lines | On a frozen price, ADX keeps showing its last trend. Storing shifted lines leaks future data into past dates |
+| 32 | **Irregular source data is kept as delivered** (HUBB, AIG, AMCR, SW, FERG stay in the universe; decision 17 stands; no invented values). The indicator run reports frozen stretches per ticker, information only | Excluding the tickers; replacing or filling values | Tested on snapshot `20261210` (EMA 200; RSI, ATR, ADX 14): the last-day values with and without the bad period differ by at most 0.02% (SW), and by practically zero for the other four. Early history of these tickers is not reliable: HUBB before 1994-10-31, AIG before 1985, AMCR before 2019-06-11, SW before 2024-07-08, FERG before 2021-03-08 |
+| 33 | **Momentum on frozen prices:** RSI, Stochastic and CCI are **blank** when the price did not move at all in the whole window | Calculating them anyway | RSI would keep showing its last value; Stochastic and CCI would divide by zero |
+| 34 | **Momentum, other rules:** missing days follow decision 30 (RSI, Stochastic, CCI, ROC). ROC is calculated normally on frozen prices. "Frozen" is always tested on the **stored** `high`, `low`, `close`, never on adjusted prices (applies to ADX too). %D is blank if any %K it needs is blank. RSI of 0 or 100 is valid when prices moved in only one direction | Testing "frozen" on adjusted prices | Dividends move `adj_close` while the stored close is frozen (HUBB 1977 to 1994: 1 distinct close, 41 distinct `adj_close`) |
+| 35 | **Volatility** (Bollinger, ATR, Keltner, historical volatility): missing days follow decision 30; calculated normally on frozen prices; %B is blank when the bands have no width. ATR, Bollinger width **and MACD** are also stored as a % of price. Historical volatility uses daily log returns (annualised or not: decided with the parameters) | Storing only price-unit values | Zero volatility is the correct answer for a frozen price. Values in dollars cannot be compared across tickers and are rescaled by each new dividend; the % version is not |
+| 36 | **Volume** (OBV, MFI, Accumulation/Distribution, Chaikin Money Flow): missing days follow decision 30. A/D and Chaikin count a day with high = low as neutral (zero). MFI is blank when the price is frozen for the whole window; Chaikin is blank when the whole window has no volume. OBV does not move on frozen days (tested on stored prices, decision 34). MFI of 0 or 100 is valid when money flowed in only one direction. OBV and A/D **levels** are never compared across tickers or used to rank them, only their direction | Ranking tickers by OBV or A/D level | OBV and A/D are running totals, so their level depends on where the data starts |
+| 37 | **Structure:** 52-week high/low, swing highs/lows, support/resistance. The 52-week high/low uses the daily `high` and `low` over 52 **calendar** weeks including today (exception to decision 30) and is blank until the ticker has 52 weeks of history. Swings are stored with the peak date **and** the confirmation date, and used only from confirmation. Support = most recent confirmed swing low below the price; resistance = most recent confirmed swing high above it. Frozen stretches produce no swings | Classic pivot points (made for trading within the next day); grouping levels into zones for now (needs an invented tolerance) | A swing is only known some days later; storing it on the peak date alone would leak future data |
 
 ---
 
@@ -303,9 +313,11 @@ kept, renamed the same way.
   change over time. This is why we take a **full snapshot every run** (decision 5).
 - Yahoo's `close` with `auto_adjust=False` is already split-adjusted but not dividend-adjusted;
   `adj_close` is split and dividend adjusted. [Likely, to verify on real data]
-- Yahoo generally does not adjust parents for **spin-offs** (e.g. HON -> HONA, FDX -> FDXF,
-  DD -> Q), so a parent's price can show a gap on the spin-off date. [Likely]
-- Which price each indicator uses (close vs adj_close) is still to be decided, per indicator.
+- Yahoo records **spin-offs** as unusual "splits" on the parent and adjusts its price history,
+  so there is no price gap. Checked on snapshot `20261210`: WDC (1.323), DD (2.39),
+  FDX (1.241), HON (0.9535). [Certain for these four] So some `split` rows in
+  `fact_corporate_actions` are not real splits.
+- Which price each indicator uses (close vs adj_close): decided, see decision 29.
 
 ---
 
@@ -326,11 +338,7 @@ Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC co
 (low <= open/close <= high), gaps vs the NYSE trading calendar.
 
 ### Technical indicators (computed locally, pandas/numpy, validated against `ta` or TA-Lib)
-- Trend: SMA, EMA, MACD, ADX, Ichimoku, Parabolic SAR
-- Momentum: RSI, Stochastic, Williams %R, ROC, CCI
-- Volatility: Bollinger Bands, ATR, Keltner Channels
-- Volume: OBV, MFI, Accumulation/Distribution
-- Structure: support/resistance, pivot points, 52-week high/low
+- Agreed list: decision 28. Price basis: decision 29.
 - Rules: always state parameters (e.g. RSI(14), MACD(12,26,9)); respect warm-up periods
   (no value before enough history); state limitations; compare timeframes for confluence.
 - **Handling of missing days (quarantined rows) must be discussed per indicator** (decision 14).
@@ -396,4 +404,5 @@ with no prices, R01: the split is NOT in `fact_corporate_actions`) and HUBB 2021
 
 **The transform phase is DONE.** Open item 8 decided (decision 27). CONTEXT.md section 2
 ("Quality and Curated Data Creation") written. Pending: commit. Next phase: indicators
-(theory first: price basis per indicator, missing days, warm-up).
+(theory first). Indicator scope and price basis agreed (decisions 28 and 29). Still open:
+missing days per indicator (all groups done, decisions 30 to 37), warm-up, storage format in `data/marts/`.
