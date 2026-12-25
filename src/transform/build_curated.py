@@ -34,17 +34,14 @@ HOW TO RUN (from the project root folder, inside the venv)
 from __future__ import annotations
 
 import logging
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
-import pyarrow as pa
-import pyarrow.parquet as pq
 
-from src.common.files import write_json_file
 from src.common.paths import (
     curated_folder,
+    curated_manifest_file_name,
     logs_folder,
     path_relative_to_project,
     quality_rules_file_path,
@@ -55,6 +52,7 @@ from src.common.paths import (
 from src.common.run_logging import create_run_logger, current_utc_time_as_text
 from src.common.settings import load_project_settings
 from src.common.snapshots import find_latest_complete_snapshot_folder
+from src.common.table_files import write_all_outputs, write_parquet
 from src.common.trading_calendar import trading_days_as_text
 from src.common.universe import load_universe_table, select_active_tickers
 from src.quality.quality_checks import (
@@ -205,42 +203,6 @@ def check_and_split_one_ticker(
 
 
 # =============================================================================
-# WRITING: everything to '.tmp' first, then all renamed (manifest last)
-# =============================================================================
-
-def write_parquet(table_to_write: pd.DataFrame, date_column_names: list[str], file_path: Path) -> None:
-    """Writes a table as Parquet; the given columns are stored as dates (no time part)."""
-    arrow_table = pa.Table.from_pandas(table_to_write, preserve_index=False)
-    for date_column_name in date_column_names:
-        column_position = arrow_table.schema.get_field_index(date_column_name)
-        arrow_table = arrow_table.set_column(
-            column_position, date_column_name, arrow_table.column(date_column_name).cast(pa.date32())
-        )
-    pq.write_table(arrow_table, file_path)
-
-
-def write_all_outputs(writers_per_final_path: dict[Path, callable], curated_manifest: dict, manifest_path: Path) -> None:
-    """
-    Phase 1 writes every output to '<name>.tmp'; phase 2 renames them all; the curated
-    manifest is written last, so it only ever describes a fully written curated layer.
-    """
-    temporary_paths = {
-        final_path: final_path.with_name(final_path.name + ".tmp") for final_path in writers_per_final_path
-    }
-    try:
-        for final_path, write_output in writers_per_final_path.items():
-            final_path.parent.mkdir(parents=True, exist_ok=True)
-            write_output(temporary_paths[final_path])
-    except Exception:
-        for temporary_path in temporary_paths.values():
-            temporary_path.unlink(missing_ok=True)
-        raise
-    for final_path, temporary_path in temporary_paths.items():
-        os.replace(temporary_path, final_path)
-    write_json_file(curated_manifest, manifest_path)
-
-
-# =============================================================================
 # THE WHOLE TRANSFORM
 # =============================================================================
 
@@ -364,7 +326,7 @@ def build_curated_layer(
         "quarantined_rows": len(all_quarantined_rows),
         "failures_per_check": failures_per_check,
     }
-    write_all_outputs(output_writers, curated_manifest, curated_output_folder / "_curated_manifest.json")
+    write_all_outputs(output_writers, curated_manifest, curated_output_folder / curated_manifest_file_name)
     return curated_manifest
 
 

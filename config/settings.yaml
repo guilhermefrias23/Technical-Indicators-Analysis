@@ -43,3 +43,55 @@ profiling:
   ticker_to_profile: AAPL
   # How many rows to show in the "largest" lists of the profiling report.
   number_of_rows_in_top_lists: 10
+
+# Marts layer file names, inside data/marts/ (decision 41).
+marts:
+  indicators_trend_file_name: indicators_trend.parquet
+  indicators_momentum_file_name: indicators_momentum.parquet
+  dim_indicator_file_name: dim_indicator.parquet
+  indicator_data_report_file_name: indicator_data_report.parquet
+
+# Indicator settings (decisions 42 to 46). Lengths are in available trading days (decision 30).
+# Never tuned on historical results (decision 42). Each group is used from the build step
+# that adds it; until then its values are only recorded here.
+indicators:
+  trend:
+    simple_moving_average_lengths: [20, 50, 200]
+    exponential_moving_average_lengths: [20, 50]
+    macd_fast_length: 12
+    macd_slow_length: 26
+    macd_signal_length: 9
+    average_directional_index_length: 14
+    parabolic_sar_step: 0.02
+    parabolic_sar_maximum: 0.20
+    ichimoku_conversion_length: 9
+    ichimoku_base_length: 26
+    ichimoku_span_b_length: 52
+    # Used only when drawing: stored values are never shifted (decision 31).
+    ichimoku_days_drawn_ahead: 26
+  momentum:
+    relative_strength_index_lengths: [7, 14]
+    stochastic_length: 14
+    stochastic_k_smoothing_length: 3
+    stochastic_d_length: 3
+    commodity_channel_index_length: 20
+    rate_of_change_lengths: [21, 63, 252]
+  volatility:
+    bollinger_length: 20
+    bollinger_standard_deviations: 2
+    average_true_range_length: 14
+    keltner_exponential_moving_average_length: 20
+    keltner_average_true_range_length: 10
+    keltner_average_true_range_multiplier: 2
+    historical_volatility_lengths: [21, 252]
+    trading_days_per_year: 252
+  volume:
+    money_flow_index_length: 14
+    chaikin_money_flow_length: 20
+    average_volume_length: 20
+  structure:
+    # Calendar weeks, not trading days (decision 37).
+    high_low_calendar_weeks: 52
+    days_on_each_side_of_a_swing: 10
+  # An indicator with memory is blank until its starting value weighs less than this (decision 39).
+  maximum_weight_of_starting_value: 0.01
