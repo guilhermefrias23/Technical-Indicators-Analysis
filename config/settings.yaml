@@ -50,6 +50,8 @@ marts:
   indicators_momentum_file_name: indicators_momentum.parquet
   indicators_volatility_file_name: indicators_volatility.parquet
   indicators_volume_file_name: indicators_volume.parquet
+  indicators_structure_file_name: indicators_structure.parquet
+  swing_points_file_name: swing_points.parquet
   dim_indicator_file_name: dim_indicator.parquet
   indicator_data_report_file_name: indicator_data_report.parquet
 

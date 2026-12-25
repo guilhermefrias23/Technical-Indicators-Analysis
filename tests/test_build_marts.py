@@ -79,11 +79,11 @@ def test_report_counts_missing_and_frozen_days(curated, tmp_path):
     assert manifest["snapshot_id"] == "20261210" and manifest["curated_run_id"] == "curated-run"
     assert manifest["rows_per_table"] == {
         "indicators_trend": 9, "indicators_momentum": 9, "indicators_volatility": 9,
-        "indicators_volume": 9, "dim_indicator": 42, "indicator_data_report": 2,
+        "indicators_volume": 9, "indicators_structure": 9, "swing_points": 0, "dim_indicator": 48, "indicator_data_report": 2,
     }
 
 
-@pytest.mark.parametrize("group", ["trend", "momentum", "volatility", "volume"])
+@pytest.mark.parametrize("group", ["trend", "momentum", "volatility", "volume", "structure"])
 def test_indicator_tables_match_fact_bars_and_dim_indicator(curated, tmp_path, group):
     run(curated, tmp_path / "marts")
     table_path = tmp_path / "marts" / f"indicators_{group}.parquet"
@@ -96,6 +96,23 @@ def test_indicator_tables_match_fact_bars_and_dim_indicator(curated, tmp_path, g
     assert indicator_table["session_date"].astype(str).tolist() == fact_bars["session_date"].tolist()
     assert indicator_table.columns.tolist() == ["ticker", "session_date"] + dim_indicator["column_name"].tolist()
     assert pq.read_schema(table_path).field("session_date").type == pa.date32()
+
+
+def test_swing_points_are_written_with_dates(curated, tmp_path):
+    # AAA rises to a peak on its 11th day and falls for 10 days, so one swing high is confirmed.
+    days = pd.bdate_range("2026-11-02", periods=21).strftime("%Y-%m-%d").tolist()
+    prices = [10.0 + min(position, 20 - position) for position in range(21)]
+    fact_bars = pd.DataFrame([bar("AAA", day, price, 1.0) for day, price in zip(days, prices)])
+    fact_bars.to_parquet(curated / "fact_bars.parquet", index=False)
+    pd.DataFrame({"session_date": days}).to_parquet(curated / "dim_date.parquet", index=False)
+    write_manifest(curated, {"fact_bars": 21, "dim_date": 21})
+    manifest = run(curated, tmp_path / "marts")
+
+    swing_points_path = tmp_path / "marts" / "swing_points.parquet"
+    assert manifest["rows_per_table"]["swing_points"] == 1
+    assert pd.read_parquet(swing_points_path).astype(str).iloc[0].tolist() == ["AAA", "high", "21.0", days[10], days[20]]
+    for date_column in ["peak_date", "confirmation_date"]:
+        assert pq.read_schema(swing_points_path).field(date_column).type == pa.date32()
 
 
 def test_stops_and_keeps_the_previous_files_when_rows_are_lost(curated, tmp_path, monkeypatch):

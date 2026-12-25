@@ -1,7 +1,5 @@
 """
-Indicators step: builds data/marts/ from the curated layer (decisions 28 to 47 in AGENTS.md).
-
-BUILT SO FAR: the base and the trend, momentum, volatility and volume groups (steps 1 to 5). The other groups follow.
+Indicators step: builds data/marts/ from the curated layer (decisions 28 to 53 in AGENTS.md).
 
 WHAT THIS SCRIPT DOES, IN ORDER
   1. Reads the curated manifest. Stops if it does not exist.
@@ -11,10 +9,12 @@ WHAT THIS SCRIPT DOES, IN ORDER
   4. Calculates each indicator group one ticker at a time, over the ticker's full history, and
      writes it to '<name>.tmp'. Stops if a table does not have exactly the rows of fact_bars,
      or if the dividend adjustment of a price changes without a dividend.
-  5. Builds dim_indicator: one row per indicator column (settings, unit, price basis, warm-up).
+  5. Builds swing_points (one row per confirmed swing high or low) and dim_indicator (one row
+     per indicator column: settings, unit, price basis, warm-up).
   6. Renames all the '.tmp' files (overwrite), the marts manifest last. In data/marts/:
      indicators_trend, indicators_momentum, indicators_volatility, indicators_volume,
-     dim_indicator, indicator_data_report (.parquet), _marts_manifest.json
+     indicators_structure, swing_points, dim_indicator, indicator_data_report (.parquet),
+     _marts_manifest.json
 
 WHAT THIS SCRIPT DOES NOT DO
   - Modify curated data, or keep older versions of the marts.
@@ -48,6 +48,11 @@ from src.common.table_files import write_all_outputs, write_parquet, write_parqu
 from src.indicators.data_report import build_indicator_data_report, report_date_columns
 from src.indicators.momentum import calculate_momentum_indicators, describe_momentum_indicators
 from src.indicators.price_basis import add_adjusted_prices
+from src.indicators.structure import (
+    calculate_structure_indicators,
+    describe_structure_indicators,
+    find_swing_points,
+)
 from src.indicators.trend import calculate_trend_indicators, describe_trend_indicators
 from src.indicators.volatility import calculate_volatility_indicators, describe_volatility_indicators
 from src.indicators.volume import calculate_volume_indicators, describe_volume_indicators
@@ -67,6 +72,7 @@ indicator_groups: dict[str, tuple[Callable, Callable]] = {
     "indicators_momentum": (calculate_momentum_indicators, describe_momentum_indicators),
     "indicators_volatility": (calculate_volatility_indicators, describe_volatility_indicators),
     "indicators_volume": (calculate_volume_indicators, describe_volume_indicators),
+    "indicators_structure": (calculate_structure_indicators, describe_structure_indicators),
 }
 
 
@@ -175,7 +181,11 @@ def build_marts_layer(
                 )
         )
 
-    # Step 5: one row per indicator column.
+    # Step 5: one row per confirmed swing, and one row per indicator column.
+    swing_points = pd.concat([
+        find_swing_points(ticker_bars, indicator_settings["structure"]["days_on_each_side_of_a_swing"])
+        for _, ticker_bars in fact_bars.groupby("ticker", sort=False)
+    ], ignore_index=True)
     dim_indicator = pd.DataFrame([
         description
         for _, describe_group in indicator_groups.values()
@@ -183,6 +193,9 @@ def build_marts_layer(
     ]).astype({"warm_up_in_days": "Int64"})  # whole numbers, blank allowed
 
     # Step 6: write everything (overwrite), manifest last.
+    output_writers[marts_output_folder / marts_settings["swing_points_file_name"]] = (
+        lambda path: write_parquet(swing_points, ["peak_date", "confirmation_date"], path)
+    )
     output_writers[marts_output_folder / marts_settings["dim_indicator_file_name"]] = (
         lambda path: write_parquet(dim_indicator, [], path)
     )
@@ -196,6 +209,7 @@ def build_marts_layer(
         "built_at_utc": current_utc_time_as_text(),
         "rows_per_table": {
             **{table_name: len(fact_bars) for table_name in indicator_groups},
+            "swing_points": len(swing_points),
             "dim_indicator": len(dim_indicator),
             "indicator_data_report": len(data_report),
         },
