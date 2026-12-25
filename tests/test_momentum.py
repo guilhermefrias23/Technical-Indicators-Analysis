@@ -20,14 +20,14 @@ from src.indicators.momentum import (
     relative_strength_index,
     slow_stochastic,
 )
-from src.indicators.price_basis import add_adjusted_prices
+from tests.made_up_dividends import add_adjusted_prices_to_made_up_bars
 
 indicator_settings = load_project_settings()["indicators"]
 
 
 def make_ticker_bars(highs, lows, closes, adjustment_factor=1.0) -> pd.DataFrame:
     closes = np.asarray(closes, dtype=float)
-    return add_adjusted_prices(pd.DataFrame({
+    return add_adjusted_prices_to_made_up_bars(pd.DataFrame({
         "ticker": "AAA",
         "session_date": pd.bdate_range("2015-01-01", periods=len(closes)),
         "high": np.asarray(highs, dtype=float),
@@ -53,7 +53,7 @@ def bars_with_frozen_days(random_ticker_bars) -> pd.DataFrame:
     bars = random_ticker_bars[["ticker", "session_date", "high", "low", "close", "adj_close"]].copy()
     bars.loc[300:339, ["high", "low", "close", "adj_close"]] = 100.0  # .loc includes both ends
     bars.loc[300:320, "adj_close"] = 99.0
-    return add_adjusted_prices(bars)
+    return add_adjusted_prices_to_made_up_bars(bars)
 
 
 def blank_days_after_warm_up(values: pd.Series) -> list[int]:

@@ -14,7 +14,6 @@ import talib
 
 from src.common.settings import load_project_settings
 from src.indicators.averages import average_with_memory, days_until_starting_value_is_negligible
-from src.indicators.price_basis import add_adjusted_prices
 from src.indicators.trend import (
     average_directional_index,
     calculate_trend_indicators,
@@ -22,6 +21,7 @@ from src.indicators.trend import (
     ichimoku_lines,
     parabolic_stop_and_reverse,
 )
+from tests.made_up_dividends import add_adjusted_prices_to_made_up_bars
 
 indicator_settings = load_project_settings()["indicators"]
 day_from_which_the_start_has_no_effect = 900
@@ -29,7 +29,7 @@ day_from_which_the_start_has_no_effect = 900
 
 def make_ticker_bars(highs, lows, closes, adjustment_factor=1.0) -> pd.DataFrame:
     closes = np.asarray(closes, dtype=float)
-    return add_adjusted_prices(pd.DataFrame({
+    return add_adjusted_prices_to_made_up_bars(pd.DataFrame({
         "ticker": "AAA",
         "session_date": pd.bdate_range("2015-01-01", periods=len(closes)),
         "high": np.asarray(highs, dtype=float),
@@ -153,7 +153,7 @@ def test_adx_is_blank_only_while_the_whole_window_is_frozen(random_ticker_bars):
     frozen_days = slice(500, 539)  # .loc includes both ends
     bars.loc[frozen_days, ["high", "low", "close", "adj_close"]] = 100.0
     bars.loc[slice(500, 520), "adj_close"] = 99.0
-    adx = average_directional_index(add_adjusted_prices(bars), 14, 0.01)
+    adx = average_directional_index(add_adjusted_prices_to_made_up_bars(bars), 14, 0.01)
     for column_name in ["adx", "plus_di", "minus_di"]:
         blank_days = adx.index[adx[column_name].isna()]
         assert blank_days[blank_days > 200].tolist() == list(range(513, 540))
@@ -169,6 +169,52 @@ def test_adx_waits_when_the_price_never_moved_at_the_start(random_ticker_bars):
     assert adx["adx"].iloc[:200].isna().all() and adx["plus_di"].iloc[:200].isna().all()
     assert adx["adx"].iloc[-100:].notna().all()
     assert adx["adx"].dropna().between(0, 100).all()
+
+
+# ----- Yahoo's rounding of adj_close --------------------------------------------------------------
+
+def test_the_rounding_of_adj_close_does_not_change_any_value():
+    """
+    Prices in steps of 0.25, so equal prices and equal moves are common, with adj_close wobbling
+    by 0.0001% as Yahoo's does. The indicators must be those of the clean adj_close.
+    """
+    random_numbers = np.random.default_rng(5)
+    closes = 30 + 0.25 * np.cumsum(random_numbers.integers(-1, 2, 1500))
+    closes = np.abs(closes - closes.min()) + 10
+    highs = closes + 0.25 * random_numbers.integers(0, 3, 1500)
+    lows = closes - 0.25 * random_numbers.integers(0, 3, 1500)
+    dividend_factor = np.where(np.arange(1500) < 750, 0.8, 0.9)
+    wobble = 1 + random_numbers.uniform(-1e-6, 1e-6, 1500)
+
+    clean = calculate_trend_indicators(make_ticker_bars(highs, lows, closes, dividend_factor), indicator_settings)
+    rounded = calculate_trend_indicators(
+        make_ticker_bars(highs, lows, closes, dividend_factor * wobble), indicator_settings
+    )
+    for column_name in clean.columns[2:]:
+        np.testing.assert_allclose(rounded[column_name], clean[column_name], rtol=1e-5, atol=1e-4, err_msg=column_name)
+
+
+def test_adx_counts_neither_side_when_both_moves_are_equal():
+    """Each day the high rises by 0.1 and the low falls by 0.1: no direction, so +DI and -DI are 0."""
+    days = np.arange(100)
+    bars = make_ticker_bars(highs=50.3 + 0.1 * days, lows=49.7 - 0.1 * days, closes=[50] * 100, adjustment_factor=0.77)
+    adx = average_directional_index(bars, 14, 0.01)
+    assert (adx[["plus_di", "minus_di"]].iloc[64:] == 0).all(axis=None)
+    assert adx["adx"].isna().all()  # it waits for the first directional movement
+
+
+def test_adx_counts_neither_side_when_the_moves_are_equal_apart_from_yahoo_rounding():
+    """Old split-adjusted prices: moves of 1/448, stored with 6 decimals as Yahoo does."""
+    days = np.arange(100)
+    bars = make_ticker_bars(
+        highs=np.round(0.35 + days / 448, 6), lows=np.round(0.33 - days / 448 / 1000, 6), closes=[0.34] * 100
+    )
+    assert (average_directional_index(bars, 14, 0.01)["plus_di"].iloc[64:] > 0).all()  # a real move still counts
+    bars = make_ticker_bars(
+        highs=np.round(0.35 + days / 4480, 6), lows=np.round(0.33 - days / 4480, 6), closes=[0.34] * 100
+    )
+    adx = average_directional_index(bars, 14, 0.01)
+    assert (adx[["plus_di", "minus_di"]].iloc[64:] == 0).all(axis=None)
 
 
 # ----- Parabolic SAR ----------------------------------------------------------------------------

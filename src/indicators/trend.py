@@ -32,7 +32,7 @@ from src.indicators.averages import (
     weight_of_newest_value_in_ema,
     weight_of_newest_value_in_wilder_average,
 )
-from src.indicators.price_basis import find_frozen_windows
+from src.indicators.price_basis import find_frozen_windows, largest_rounding_difference
 
 
 # ---------------------------------------------------------------------------------------------
@@ -108,11 +108,13 @@ def average_directional_index(
         return average_with_memory(values, weight_of_newest_value, maximum_weight_of_starting_value)
 
     # Step 1: how far today's high went above yesterday's, and today's low below yesterday's.
-    # Only the larger of the two counts, and only if positive.
+    # Only the larger of the two counts, and only if positive. If they are equal, apart from
+    # Yahoo's rounding, neither counts (decision 51).
     move_up = ticker_bars["adjusted_high"].diff()
     move_down = -ticker_bars["adjusted_low"].diff()
-    upward_movement = move_up.where((move_up > move_down) & (move_up > 0), 0.0)
-    downward_movement = move_down.where((move_down > move_up) & (move_down > 0), 0.0)
+    rounding_size = largest_rounding_difference(ticker_bars)
+    upward_movement = move_up.where((move_up - move_down > rounding_size) & (move_up > 0), 0.0)
+    downward_movement = move_down.where((move_down - move_up > rounding_size) & (move_down > 0), 0.0)
     upward_movement.iloc[:1] = float("nan")  # the first day has no previous day
     downward_movement.iloc[:1] = float("nan")
 

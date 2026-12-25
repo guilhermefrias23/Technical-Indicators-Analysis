@@ -5,11 +5,12 @@ BUILT SO FAR: the base and the trend, momentum and volatility groups (build step
 
 WHAT THIS SCRIPT DOES, IN ORDER
   1. Reads the curated manifest. Stops if it does not exist.
-  2. Reads fact_bars and dim_date, and stops if they do not match the curated manifest
-     (number of rows, snapshot_id).
+  2. Reads fact_bars, fact_corporate_actions (for the ex-dividend dates) and dim_date, and stops
+     if they do not match the curated manifest (number of rows, snapshot_id).
   3. Builds indicator_data_report: missing days and frozen prices per ticker (information only).
   4. Calculates each indicator group one ticker at a time, over the ticker's full history, and
-     writes it to '<name>.tmp'. Stops if a table does not have exactly the rows of fact_bars.
+     writes it to '<name>.tmp'. Stops if a table does not have exactly the rows of fact_bars,
+     or if the dividend adjustment of a price changes without a dividend.
   5. Builds dim_indicator: one row per indicator column (settings, unit, price basis, warm-up).
   6. Renames all the '.tmp' files (overwrite), the marts manifest last. In data/marts/:
      indicators_trend, indicators_momentum, indicators_volatility, dim_indicator,
@@ -69,18 +70,23 @@ indicator_groups: dict[str, tuple[Callable, Callable]] = {
 
 def load_curated_layer(
     curated_input_folder: Path, curated_file_names: dict
-) -> tuple[pd.DataFrame, pd.DatetimeIndex, dict]:
-    """Returns fact_bars (sorted), the trading days (sorted) and the curated manifest."""
+) -> tuple[pd.DataFrame, dict[str, pd.DatetimeIndex], pd.DatetimeIndex, dict]:
+    """Returns fact_bars (sorted), the ex-dividend dates per ticker, the trading days (sorted) and the curated manifest."""
     manifest_path = curated_input_folder / curated_manifest_file_name
     if not manifest_path.exists():
         raise CuratedLayerNotUsable(f"No curated manifest at {manifest_path}. Run build_curated first.")
     curated_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
     fact_bars = pd.read_parquet(curated_input_folder / curated_file_names["fact_bars_file_name"])
+    corporate_actions = pd.read_parquet(
+        curated_input_folder / curated_file_names["fact_corporate_actions_file_name"]
+    )
     dim_date = pd.read_parquet(curated_input_folder / curated_file_names["dim_date_file_name"])
 
     # The tables must be the ones the manifest describes.
-    for table_name, table in [("fact_bars", fact_bars), ("dim_date", dim_date)]:
+    for table_name, table in [
+        ("fact_bars", fact_bars), ("fact_corporate_actions", corporate_actions), ("dim_date", dim_date)
+    ]:
         rows_in_manifest = curated_manifest["rows_per_table"][table_name]
         if len(table) != rows_in_manifest:
             raise CuratedLayerNotUsable(f"{table_name} has {len(table)} rows, its manifest says {rows_in_manifest}")
@@ -93,17 +99,31 @@ def load_curated_layer(
 
     fact_bars["session_date"] = pd.to_datetime(fact_bars["session_date"])
     fact_bars = fact_bars.sort_values(["ticker", "session_date"], ignore_index=True)
+    dividends = corporate_actions[corporate_actions["action_type"] == "dividend"]
+    ex_dividend_dates_per_ticker = {
+        ticker: pd.DatetimeIndex(pd.to_datetime(ticker_dividends["ex_date"]))
+        for ticker, ticker_dividends in dividends.groupby("ticker")
+    }
     trading_days = pd.DatetimeIndex(pd.to_datetime(dim_date["session_date"])).sort_values()
-    return fact_bars, trading_days, curated_manifest
+    return fact_bars, ex_dividend_dates_per_ticker, trading_days, curated_manifest
 
 
 def write_indicator_table(
-    fact_bars: pd.DataFrame, calculate_group: Callable, indicator_settings: dict, file_path: Path
+    fact_bars: pd.DataFrame,
+    ex_dividend_dates_per_ticker: dict[str, pd.DatetimeIndex],
+    calculate_group: Callable,
+    indicator_settings: dict,
+    file_path: Path,
 ) -> None:
     """Calculates one group ticker by ticker, writes it, and checks its rows against fact_bars."""
     def table_of_each_ticker() -> Iterator[pd.DataFrame]:
-        for _, ticker_bars in fact_bars.groupby("ticker", sort=False):
-            yield calculate_group(add_adjusted_prices(ticker_bars), indicator_settings)
+        for ticker, ticker_bars in fact_bars.groupby("ticker", sort=False):
+            ticker_bars = add_adjusted_prices(
+                ticker_bars,
+                ex_dividend_dates_per_ticker.get(ticker, pd.DatetimeIndex([])),
+                indicator_settings["maximum_deviation_of_adjustment_factor"],
+            )
+            yield calculate_group(ticker_bars, indicator_settings)
 
     write_parquet_in_parts(table_of_each_ticker(), ["session_date"], file_path)
 
@@ -129,7 +149,9 @@ def build_marts_layer(
 ) -> dict:
     """Runs steps 1 to 6 of the module docstring. Returns the marts manifest."""
     # Steps 1 and 2: the curated layer, checked against its manifest.
-    fact_bars, trading_days, curated_manifest = load_curated_layer(curated_input_folder, project_settings["curated"])
+    fact_bars, ex_dividend_dates_per_ticker, trading_days, curated_manifest = load_curated_layer(
+        curated_input_folder, project_settings["curated"]
+    )
     run_logger.info("Curated snapshot %s: %d bars of %d tickers",
                     curated_manifest["snapshot_id"], len(fact_bars), fact_bars["ticker"].nunique())
 
@@ -146,7 +168,9 @@ def build_marts_layer(
     for table_name, (calculate_group, _) in indicator_groups.items():
         output_writers[marts_output_folder / marts_settings[f"{table_name}_file_name"]] = (
             lambda path, calculate_group=calculate_group:
-                write_indicator_table(fact_bars, calculate_group, indicator_settings, path)
+                write_indicator_table(
+                    fact_bars, ex_dividend_dates_per_ticker, calculate_group, indicator_settings, path
+                )
         )
 
     # Step 5: one row per indicator column.

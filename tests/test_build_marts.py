@@ -39,12 +39,18 @@ def curated(tmp_path):
     folder = tmp_path / "curated"
     folder.mkdir()
     fact_bars.to_parquet(folder / "fact_bars.parquet", index=False)
+    # AAA paid a dividend on 3 Dec whose adjustment is too small to see here.
+    pd.DataFrame({
+        "ticker": ["AAA", "AAA"], "ex_date": ["2026-12-03", "2026-12-04"],
+        "action_type": ["dividend", "split"], "value": [0.000001, 2.0],
+    }).to_parquet(folder / "fact_corporate_actions.parquet", index=False)
     pd.DataFrame({"session_date": trading_days}).to_parquet(folder / "dim_date.parquet", index=False)
     write_manifest(folder, {"fact_bars": len(fact_bars), "dim_date": len(trading_days)})
     return folder
 
 
 def write_manifest(folder, rows_per_table: dict, snapshot_id: str = "20261210") -> None:
+    rows_per_table = {"fact_corporate_actions": 2} | rows_per_table
     manifest = {"snapshot_id": snapshot_id, "run_id": "curated-run", "rows_per_table": rows_per_table}
     (folder / "_curated_manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 

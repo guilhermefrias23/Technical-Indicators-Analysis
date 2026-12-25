@@ -94,5 +94,8 @@ indicators:
     # Calendar weeks, not trading days (decision 37).
     high_low_calendar_weeks: 52
     days_on_each_side_of_a_swing: 10
+  # adj_close / close may differ this much (0.001%) from the factor of its period between two
+  # dividends, because Yahoo rounds adj_close. More than this stops the run (decision 51).
+  maximum_deviation_of_adjustment_factor: 0.00001
   # An indicator with memory is blank until its starting value weighs less than this (decision 39).
   maximum_weight_of_starting_value: 0.01
