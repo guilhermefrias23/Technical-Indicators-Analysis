@@ -20,6 +20,12 @@ ingest:
   # Pause between two tickers, to stay gentle with Yahoo and avoid throttling.
   seconds_to_wait_between_tickers: 2
 
+# Writing files (src/common/files.py): Windows refuses to replace a file that another program
+# has open, so the replacement is tried again before the run stops with an error.
+file_writing:
+  maximum_retries_of_a_refused_replacement: 10
+  seconds_to_wait_between_retries: 0.5
+
 # Trading calendar (decision 19): used by quality check R17 and by dim_date.
 calendar:
   exchange_calendar_name: NYSE

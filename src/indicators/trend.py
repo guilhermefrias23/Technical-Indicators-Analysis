@@ -144,11 +144,12 @@ def average_directional_index(
 # ---------------------------------------------------------------------------------------------
 
 def _follow_parabolic_sar(
-    highs: list[float], lows: list[float], step: float, maximum: float, starts_rising: bool
+    highs: list[float], lows: list[float], rounding_sizes: list[float], step: float, maximum: float, starts_rising: bool
 ):
     """
     Gives, day by day from the second day, the state (sar, trend_is_rising, extreme_price,
-    steps_taken) for one guess of the first direction.
+    steps_taken) for one guess of the first direction. Prices that differ by no more than Yahoo's
+    rounding count as equal: they touch the SAR, but they are not a new extreme (decision 55).
     """
     maximum_number_of_steps = math.ceil(round(maximum / step, 9))
     trend_is_rising = starts_rising
@@ -164,23 +165,23 @@ def _follow_parabolic_sar(
         if trend_is_rising:
             # It may never be above the lows of the two previous days.
             sar = min(sar, lows[day - 1], lows[day_before_previous])
-            if lows[day] <= sar:  # the price touched it: the trend turns
+            if lows[day] <= sar + rounding_sizes[day]:  # the price touched it: the trend turns
                 trend_is_rising = False
                 sar = max(extreme_price, highs[day - 1], highs[day])
                 extreme_price = lows[day]
                 steps_taken = 1
-            elif highs[day] > extreme_price:
+            elif highs[day] > extreme_price + rounding_sizes[day]:
                 extreme_price = highs[day]
                 steps_taken = min(steps_taken + 1, maximum_number_of_steps)
         else:
             # Mirror image: it may never be below the highs of the two previous days.
             sar = max(sar, highs[day - 1], highs[day_before_previous])
-            if highs[day] >= sar:
+            if highs[day] >= sar - rounding_sizes[day]:
                 trend_is_rising = True
                 sar = min(extreme_price, lows[day - 1], lows[day])
                 extreme_price = highs[day]
                 steps_taken = 1
-            elif lows[day] < extreme_price:
+            elif lows[day] < extreme_price - rounding_sizes[day]:
                 extreme_price = lows[day]
                 steps_taken = min(steps_taken + 1, maximum_number_of_steps)
         yield sar, trend_is_rising, extreme_price, steps_taken
@@ -194,12 +195,13 @@ def parabolic_stop_and_reverse(ticker_bars: pd.DataFrame, step: float, maximum: 
     """
     highs = ticker_bars["adjusted_high"].tolist()
     lows = ticker_bars["adjusted_low"].tolist()
+    rounding_sizes = largest_rounding_difference(ticker_bars).tolist()
     sar_values = [float("nan")] * len(highs)
     if len(highs) < 2:
         return pd.Series(sar_values, index=ticker_bars.index, dtype="float64")
 
-    rising_guess = _follow_parabolic_sar(highs, lows, step, maximum, starts_rising=True)
-    falling_guess = _follow_parabolic_sar(highs, lows, step, maximum, starts_rising=False)
+    rising_guess = _follow_parabolic_sar(highs, lows, rounding_sizes, step, maximum, starts_rising=True)
+    falling_guess = _follow_parabolic_sar(highs, lows, rounding_sizes, step, maximum, starts_rising=False)
 
     # Phase 1: follow both guesses until their states are the same.
     day = 0

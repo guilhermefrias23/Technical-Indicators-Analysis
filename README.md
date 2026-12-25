@@ -12,8 +12,8 @@ standalone Plotly HTML files.
 | Phase | Status |
 |---|---|
 | 1. Raw extraction (ingest) | **Done**, verified on two real runs (29 Nov 2026: 503 tickers, 0 failed) |
-| 2. Transform (raw to quarantine / curated) | **Next**, at the theory stage (defining data-quality checks). No code yet |
-| 3. Technical indicators (curated to marts) | Planned |
+| 2. Transform (raw to quarantine / curated) | **Done**, verified on real data (10 Dec 2026) |
+| 3. Technical indicators (curated to marts) | **Done**, verified on two snapshots (25 Dec 2026): 48 indicator columns for 501 tickers |
 | 4. Visualisation (marts to `reports/`) | Planned |
 
 ## How it works
@@ -26,7 +26,7 @@ config/universe.csv -> ingest -> data/raw -> transform -> data/curated (+ data/q
 Each step reads only the output of the step before it, so any step can be re-run alone.
 
 - **Source:** yfinance only (no API keys needed). All network calls run locally.
-- **Universe:** `config/universe.csv` (503 S&P 500 tickers, Yahoo format such as `BRK-B`).
+- **Universe:** `config/universe.csv` (503 S&P 500 tickers, 501 active, Yahoo format such as `BRK-B`).
   It is the only place that defines scope. To remove a ticker, set `active = FALSE`
   (never delete the row).
 - **Processing:** daily batch, run manually for now (no real-time or intraday data).
@@ -40,7 +40,7 @@ Each step reads only the output of the step before it, so any step can be re-run
 | `data/raw/` | What yfinance returned, saved as-is, never modified (gzip NDJSON, one file per ticker) |
 | `data/quarantine/` | Rows that arrived but failed quality checks, kept with the reason |
 | `data/curated/` | One clean, typed, deduplicated version of the facts (Parquet) |
-| `data/marts/` | Analysis outputs (indicators, dashboard tables) |
+| `data/marts/` | Analysis outputs: one table per indicator group, swing points, and a description of every indicator (Parquet) |
 | `data/meta/logs/` | Run logs and failed-ticker reports |
 
 Data files are never committed to Git (only the folder structure, via `.gitkeep`).
@@ -69,9 +69,17 @@ python -m venv .venv
 .venv/Scripts/python.exe -m pip install -r requirements.txt
 ```
 
-Run the extraction:
+Run the pipeline, in this order:
 ```powershell
-.venv/Scripts/python.exe src/ingest/extract_full_snapshot.py
+.venv/Scripts/python.exe -m src.ingest.extract_full_snapshot
+.venv/Scripts/python.exe -m src.transform.build_curated
+.venv/Scripts/python.exe -m src.indicators.build_marts
+```
+They take about 22 minutes, 2 minutes and 1 minute.
+
+Run the tests:
+```powershell
+.venv/Scripts/python.exe -m pytest tests
 ```
 
 Refresh `requirements.txt` after installing a new package:
@@ -91,28 +99,42 @@ Technical Indicators/
 ├── requirements.txt     # pinned dependencies (pip freeze)
 ├── config/
 │   ├── universe.csv     # editable ticker list
-│   ├── settings.yaml    # empty for now (settings live in the script)
-│   └── quality_rules.yaml  # empty for now (data-quality checks, next phase)
+│   ├── settings.yaml    # every setting, indicator lengths included
+│   └── quality_rules.yaml  # data-quality checks
 ├── src/
-│   ├── common/          # shared helpers (empty)
+│   ├── common/          # shared helpers
 │   ├── ingest/          # extract_full_snapshot.py
-│   ├── transform/       # raw -> curated + quarantine (next phase)
-│   ├── indicators/      # curated -> marts (planned)
+│   ├── quality/         # the data-quality checks, and read-only profiling scripts
+│   ├── transform/       # build_curated.py: raw -> curated + quarantine
+│   ├── indicators/      # build_marts.py: curated -> marts, one module per indicator group
 │   └── viz/             # charts -> reports/ (planned)
 ├── data/                # git-ignored contents (see Data layers)
 ├── tests/
 └── reports/             # HTML charts and dashboards
 ```
 
-## Planned scope (direction, not yet decided in detail)
+## Indicators
 
-- **Model:** star schema (DuckDB over Parquet, no database server).
-- **Indicators:** trend (SMA, EMA, MACD, ADX, Ichimoku, Parabolic SAR), momentum (RSI,
-  Stochastic, Williams %R, ROC, CCI), volatility (Bollinger Bands, ATR, Keltner Channels),
-  volume (OBV, MFI, Accumulation/Distribution), structure (support/resistance, pivot
-  points, 52-week high/low). No VWAP (needs intraday data).
-- **Visualisation:** Plotly HTML with candlesticks, volume, overlays and indicator
-  subplots, plus a watchlist dashboard.
+Calculated on daily bars, over each ticker's full history. TA-Lib calculates most of them; the
+project's own code calculates the rest.
+
+| Group | Indicators |
+|---|---|
+| Trend | SMA 20, 50, 200; EMA 20, 50; MACD 12, 26, 9; ADX 14 with +DI and -DI; Parabolic SAR; Ichimoku 9, 26, 52 |
+| Momentum | RSI 7, 14; slow Stochastic 14, 3, 3; CCI 20; ROC 21, 63, 252 |
+| Volatility | Bollinger Bands 20, 2; ATR 14; Keltner Channels 20, 10, 2; historical volatility 21, 252 |
+| Volume | OBV; Accumulation/Distribution; MFI 14; Chaikin Money Flow 20; average volume 20 |
+| Structure | 52-week high and low; support and resistance from confirmed swing points |
+
+- Prices are dividend-adjusted, except for structure, which uses split-adjusted prices.
+- An indicator has no value until it has enough history.
+- No VWAP: it needs intraday data.
+- `data/marts/dim_indicator.parquet` describes every column (settings, unit, price basis, warm-up).
+
+## Planned next
+
+Plotly HTML charts with candlesticks, volume, overlays and indicator subplots, plus a watchlist
+dashboard. Not yet decided in detail.
 
 ## Documentation
 

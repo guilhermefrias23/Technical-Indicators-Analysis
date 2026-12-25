@@ -32,9 +32,11 @@ def on_balance_volume(ticker_bars: pd.DataFrame) -> pd.Series:
     """
     Running total: adds the day's volume when the close rises, subtracts it when the close falls.
     Starts with the first day's volume. Does not move on frozen days, even if a dividend moves
-    the adjusted close.
+    the adjusted close, nor on days whose adjusted close is unchanged apart from Yahoo's rounding
+    (for example, when the price falls by exactly the dividend: decision 55).
     """
-    volume_that_counts = ticker_bars["volume"].mask(find_frozen_days(ticker_bars), 0)
+    close_is_unchanged = ticker_bars["adjusted_close"].diff().abs() <= largest_rounding_difference(ticker_bars)
+    volume_that_counts = ticker_bars["volume"].mask(find_frozen_days(ticker_bars) | close_is_unchanged, 0)
     return pd.Series(
         talib.OBV(
             ticker_bars["adjusted_close"].to_numpy(dtype="float64"), volume_that_counts.to_numpy(dtype="float64")

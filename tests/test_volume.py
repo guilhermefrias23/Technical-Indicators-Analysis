@@ -69,6 +69,16 @@ def test_obv_does_not_move_on_a_frozen_day_with_a_dividend():
     assert on_balance_volume(bars).tolist() == [100, 100, 100]
 
 
+@pytest.mark.parametrize("rounding_error", [-1e-7, 0, 1e-7])
+def test_obv_does_not_move_when_the_price_falls_by_exactly_the_dividend(rounding_error):
+    """20 to 19.8 with a dividend of 0.2: unchanged, whichever way Yahoo rounded the factor. Then up."""
+    bars = make_ticker_bars(
+        highs=[21, 21, 21], lows=[19, 19, 19], closes=[20, 19.8, 20], volumes=[100, 200, 300],
+        adjustment_factor=[0.99 * (1 + rounding_error), 1.0, 1.0],
+    )
+    assert on_balance_volume(bars).tolist() == [100, 100, 400]
+
+
 # ----- Accumulation/Distribution and Chaikin -----------------------------------------------------
 
 def test_accumulation_distribution_and_chaikin_by_hand():

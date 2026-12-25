@@ -1,5 +1,5 @@
 """
-Indicators step: builds data/marts/ from the curated layer (decisions 28 to 53 in AGENTS.md).
+Indicators step: builds data/marts/ from the curated layer (decisions 28 to 55 in AGENTS.md).
 
 WHAT THIS SCRIPT DOES, IN ORDER
   1. Reads the curated manifest. Stops if it does not exist.

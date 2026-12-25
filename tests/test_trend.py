@@ -246,6 +246,27 @@ def test_parabolic_sar_by_hand():
     assert sar.iloc[2:].tolist() == pytest.approx([12, 12, 11.68])
 
 
+@pytest.mark.parametrize("rounding_error", [-1e-7, 0, 1e-7])
+@pytest.mark.parametrize("last_highs, last_lows, expected_last_values", [
+    # Day 7 is ex-dividend and its low is again 4, equal to the SAR: it touches, so the trend turns
+    # and the SAR becomes the highest high, 13.
+    ([12.5], [4], [13]),
+    # Day 7 repeats the high of 13: not a new high, so the speed stays at 0.02.
+    # Day 9: 4 + 0.02 x (13 - 4) = 4.18 (it would be 4.36 if day 7 had counted as a new high).
+    ([13, 12, 12], [6, 7, 7], [4, 4, 4.18]),
+])
+def test_parabolic_sar_ignores_yahoo_rounding(rounding_error, last_highs, last_lows, expected_last_values):
+    """The first five days are those of the test above; day 6 (high 13, low 4) starts a rising trend at 4."""
+    factor_before_dividend = 0.99 * (1 + rounding_error)
+    highs = [price / 0.99 for price in [10, 12, 8, 7, 6, 13]] + last_highs
+    lows = [price / 0.99 for price in [9, 10, 5, 4, 4.5, 4]] + last_lows
+    bars = make_ticker_bars(
+        highs, lows, closes=lows, adjustment_factor=[factor_before_dividend] * 6 + [1.0] * len(last_highs)
+    )
+    sar = parabolic_stop_and_reverse(bars, 0.02, 0.20)
+    assert sar.iloc[5:].tolist() == pytest.approx([4] + expected_last_values, rel=1e-5)
+
+
 # ----- Ichimoku ---------------------------------------------------------------------------------
 
 def test_ichimoku_by_hand():

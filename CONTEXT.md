@@ -283,8 +283,9 @@ kept and renamed the same way. Values are not modified.
 - Two runs starting in the same second would share a `run_id` (and log names). Not possible
   in practice (a run takes ~22 minutes).
 - Yahoo adjusted prices change retroactively (every new dividend rescales history); this is
-  why every run is a full snapshot (decision 5). Spin-off parents are generally not adjusted
-  by Yahoo (e.g. HON -> HONA, FDX -> FDXF, DD -> Q), so a price gap may appear. [Likely]
+  why every run is a full snapshot (decision 5). Yahoo records spin-offs as unusual "splits" on
+  the parent and usually adjusts its price history, so there is no price gap. Checked for WDC, DD,
+  FDX, HON and IP [Certain for these five]; there are exceptions. (Corrected in phase 3, see C20.)
 
 ## 1.11 Corrections and clarifications (do NOT reintroduce)
 
@@ -346,7 +347,7 @@ kept and renamed the same way. Values are not modified.
 # 2. QUALITY AND CURATED DATA CREATION
 
 **Status: DONE and verified on a real run (10 Dec 2026).** [Certain]
-**Next phase: indicators (curated to marts), at the theory stage. No indicator code exists.**
+**Next phase: section 3 (Indicators).**
 
 ## 2.1 Summary
 
@@ -399,22 +400,22 @@ Scripts run **as modules** (dotted path, no `.py`), so they can import `src/comm
 
 ```
 config/
-??? settings.yaml              # every setting (values only)
-??? quality_rules.yaml         # the agreed data-quality checks
+├── settings.yaml              # every setting (values only)
+└── quality_rules.yaml         # the agreed data-quality checks
 src/
-??? common/                    # paths, settings, snapshots, universe, trading_calendar,
-?                              #   files, run_logging, markdown_tables
-??? quality/                   # data_profiling.py, validate_trading_calendar.py (read-only),
-?                              #   quality_checks.py (the checks)
-??? transform/                 # build_curated.py
+├── common/                    # paths, settings, snapshots, universe, trading_calendar,
+│                              #   files, run_logging, markdown_tables
+├── quality/                   # data_profiling.py, validate_trading_calendar.py (read-only),
+│                              #   quality_checks.py (the checks)
+└── transform/                 # build_curated.py
 tests/                         # test_quality_checks.py, test_build_curated.py,
                                #   test_extract_full_snapshot.py
 data/
-??? curated/                   # 4 Parquet tables + _curated_manifest.json
-??? quarantine/                # quarantined_rows.csv
-??? meta/
-    ??? logs/                  # + transform_run_<run_id>.log
-    ??? profiling/             # profiling and calendar-validation reports (.gitkeep added)
+├── curated/                   # 4 Parquet tables + _curated_manifest.json
+├── quarantine/                # quarantined_rows.csv
+└── meta/
+    ├── logs/                  # + transform_run_<run_id>.log
+    └── profiling/             # profiling and calendar-validation reports (.gitkeep added)
 ```
 The `.gitkeep` placeholders of `src/common`, `src/transform` and `tests` were removed (real
 files arrived).
@@ -643,11 +644,225 @@ Transform run `20261210T121921Z` on snapshot `20261210` (about 2 minutes): [Cert
 
 ## 2.16 Where we stopped
 
-- Quality and curated data creation: **finished, verified, documented.** Pending only the
-  owner's commit.
+- Quality and curated data creation: **finished, verified, documented**, and committed (`b312b7d`).
 - Open items (AGENTS.md section 10): missing-day handling per indicator; scheduling
   (deferred); house-cleaning (later); `README.md` is empty.
 - **Next phase: INDICATORS** (curated to marts). Start with theory: which price each
   indicator uses (close vs adj_close; range indicators need adjusted high/low), how missing
   days (quarantined rows) are handled per indicator, warm-up periods, and the storage format
   in `data/marts/`. No parameters or code before the owner agrees and says "go".
+
+---
+
+# 3. INDICATORS (CURATED TO MARTS)
+
+**Status: DONE and verified on two snapshots, `20261210` and `20261225` (25 Dec 2026).** [Certain]
+**Next phase: visualisation (marts to `reports/`), theory first.**
+
+## 3.1 Summary
+
+- `src/indicators/build_marts.py` reads the curated layer and builds `data/marts/`:
+  **48 indicator columns for 501 tickers**, in five groups (trend, momentum, volatility, volume,
+  structure), one row per ticker and day, over each ticker's **full history** (decision 40).
+- Also built: `swing_points` (every confirmed swing), `dim_indicator` (one row per column:
+  settings, unit, price basis, warm-up) and `indicator_data_report` (missing days and frozen prices).
+- **Theory first:** scope, price basis, missing days, frozen prices, warm-up, layout and settings
+  were agreed (decisions 28 to 46) before any code. The build then followed seven steps, one
+  owner "go" each (decision 47).
+- **TA-Lib calculates most indicators; our own code the rest.** Our rules (warm-up, blanks on frozen
+  prices) are applied on top. Every stored value was recalculated or compared independently.
+- Signals, labels and scores ("overbought", "uptrend") are **not** stored. Settings are standard
+  ones, never tuned on past results.
+
+## 3.2 Timeline
+
+| When (UTC) | What |
+|---|---|
+| 24 Dec 2026 | Theory agreed (decisions 28 to 46) and build plan (47). **Step 1** (base), run `20261224T225742Z`. |
+| 25 Dec 2026, 00:56 | **Step 2** (trend), run `20261225T005628Z`. |
+| 25 Dec 2026, before step 3 | Decision 47 changed: TA-Lib calculates from step 3 on. |
+| 25 Dec 2026, 01:44 | **Step 3** (momentum), run `20261225T014407Z`. |
+| 25 Dec 2026, 10:20 | **Step 4** (volatility), run `20261225T102005Z`. |
+| 25 Dec 2026, 11:39 | **Correction** of ADX and Parabolic SAR (decision 51), run `20261225T113939Z`. |
+| 25 Dec 2026, 11:41 | **Step 5** (volume), run `20261225T114157Z`. |
+| 25 Dec 2026, 11:55 | **Step 6** (structure), run `20261225T115531Z`. |
+| 25 Dec 2026, 12:14 to 12:24 | **Step 7** (close) starts. Extraction `20261225T121411Z` stops at ticker 208: file refused by Windows (decision 54, C27). |
+| 25 Dec 2026, 12:46 to 13:09 | Extraction `20261225T124619Z`: COMPLETE, 501 saved, 0 stale. |
+| 25 Dec 2026, 13:10 to 13:12 | Transform `20261225T131008Z`, indicators `20261225T131153Z`. The comparison finds the OBV and SAR defect. |
+| 25 Dec 2026, 13:19 | **Correction** of OBV and SAR (decision 55), final run `20261225T131912Z`. Phase closed. |
+
+## 3.3 Environment changes
+
+| Item | Value |
+|---|---|
+| New package | `TA-Lib==0.8.4` (installed as a ready-made package, nothing compiled by hand) |
+| `requirements.txt` | 36 pinned packages |
+| `duckdb` | Still not installed: no step has needed it |
+
+```powershell
+.venv/Scripts/python.exe -m src.indicators.build_marts
+.venv/Scripts/python.exe -m pytest tests
+```
+
+## 3.4 Folder structure (changes only)
+
+```
+src/
+├── common/table_files.py      # safe writing of a set of tables: all replaced, or none
+└── indicators/
+    ├── build_marts.py         # runs everything: curated -> marts
+    ├── price_basis.py         # dividend-adjusted prices, Yahoo's rounding, frozen prices
+    ├── data_report.py         # missing days and frozen stretches per ticker
+    ├── averages.py            # EMA, Wilder average, the 1% warm-up rule
+    └── trend.py, momentum.py, volatility.py, volume.py, structure.py   # one per group
+data/marts/                    # 5 indicators_<group> tables, swing_points, dim_indicator,
+                               #   indicator_data_report (.parquet), _marts_manifest.json
+tests/                         # one file per group, price_basis, table_files, build_marts
+```
+
+## 3.5 Design
+
+- **All or nothing:** the run stops if curated has no manifest or does not match it, if a table
+  does not have exactly the rows of `fact_bars`, or if the dividend adjustment of a price changes
+  without a dividend. Tables are written as `.tmp`, then renamed, the manifest last.
+- **Price basis:** dividend-adjusted for everything except structure, which uses the stored
+  split-adjusted prices (decision 29). One adjustment factor per period between two dividends (51).
+- **Missing days:** the last N **available** days are used (30). Exception: the 52-week high/low
+  counts calendar days (37).
+- **Frozen prices** (no movement at all) are tested on the stored prices. Indicators without a
+  meaningful answer are blank (31, 33, 36); volatility is calculated normally (35).
+- **Warm-up:** no value before enough history; indicators with memory wait until their starting value
+  weighs less than 1% (39).
+- **No future data:** swings are used only from their confirmation date; Ichimoku lines are stored
+  unshifted (31, 37).
+
+| Table | Columns | Size |
+|---|---|---|
+| `indicators_trend` | 19: SMA 20/50/200, EMA 20/50, MACD (6), ADX, +DI, -DI, SAR, Ichimoku (4) | 746 MB |
+| `indicators_momentum` | 8: RSI 7/14, Stochastic (2), CCI, ROC 21/63/252 | 355 MB |
+| `indicators_volatility` | 10: Bollinger (4), ATR (2), Keltner (2), historical volatility 21/252 | 447 MB |
+| `indicators_volume` | 5: OBV, Accumulation/Distribution, MFI, Chaikin, average volume | 212 MB |
+| `indicators_structure` | 6: 52-week high/low, distance to each, support, resistance | 102 MB |
+| `swing_points` | ticker, swing_type, price, peak_date, confirmation_date | 2 MB |
+
+## 3.6 Run results (evidence)
+
+Final run `20261225T131912Z` on snapshot `20261225`, about 1 minute. [Certain]
+
+| What | Result |
+|---|---|
+| Rows in each indicator table | 4,393,202, the same as `fact_bars` (11 new days for each of the 501 tickers) |
+| Swing points | 274,992 (137,727 highs, 137,265 lows) |
+| `dim_indicator` | 48 rows |
+| Missing days | 123 (HUBB 122, LMT 1) |
+| Frozen days | 34,042 in 254 tickers |
+| Total size | 1.87 GB |
+
+## 3.7 How the values were verified
+
+- **148 pytest tests**: numbers worked out by hand, TA-Lib against formulas of our own, and the
+  trend group against TA-Lib. One test cuts the history at several dates and checks that no past
+  structure value changes.
+- **Momentum, volatility, volume, structure:** every stored value of every ticker recalculated with
+  a separate formula: identical apart from computer rounding, with the same blanks.
+- **Trend:** SMA 200, EMA 50, MACD, ADX, +DI, -DI and SAR compared with TA-Lib for every ticker after
+  its first 1,000 days: identical, except HUBB's ADX on 13 days of August 1977 (TA-Lib pauses on
+  frozen prices, ours continues underneath). After the correction (51), ADX, +DI, -DI and SAR
+  recalculated for every ticker with more than 1,200 days: equal, except 2 dividend days of LUV
+  where the check used a looser limit.
+- **Old against new snapshot**, on the 4,387,691 shared days: [Certain]
+  - high, low and close identical; Yahoo revised only the 9 December volume of 51 tickers;
+  - 73 tickers have a new adjustment: 72 a new dividend, and IP (below);
+  - structure identical, all 274,577 old swings included;
+  - other indicators, apart from IP: price levels shift with the new dividends, percentages and
+    0 to 100 values stay the same. The exceptions were OBV and SAR, corrected by decision 55;
+  - **IP:** Yahoo had adjusted the prices for the "split" of 7 December (1.118) but not its 259 past
+    dividends; in the new snapshot they are. Its adjusted history was wrong before, by up to 28%.
+    A full snapshot on every run (decision 5) repaired it.
+- **Structure tests proven to work:** four mistakes planted on purpose were all caught.
+
+## 3.8 Decisions taken in this phase
+
+(Full text, with reasons: AGENTS.md section 4.)
+
+| # | Decision | Rejected alternatives |
+|---|---|---|
+| 28 | Indicator scope, daily bars only | See AGENTS.md |
+| 29 | Dividend-adjusted prices, except structure | Unadjusted close everywhere |
+| 30 | Missing days: use the last N available days | Averaging fewer days; repeating the previous close |
+| 31 | ADX blank on frozen prices; Ichimoku stored unshifted | Storing shifted lines |
+| 32 | Irregular source data kept as delivered | Excluding tickers; filling values |
+| 33, 34 | RSI, Stochastic, CCI blank on frozen prices, tested on stored prices | Calculating them anyway |
+| 35 | Volatility calculated normally on frozen prices | Only price-unit values |
+| 36 | Volume rules; OBV and A/D levels never compared across tickers | Ranking by level |
+| 37 | Structure rules; swings used only from confirmation | Classic pivots; zones |
+| 38 | Spin-off volume stays as delivered | A hand-made correction list |
+| 39 | Warm-up: full window, or starting value below 1% | Showing values after N days |
+| 40 | Always the full history; the chart range only filters | Calculating on the chart's range |
+| 41 | One table per group, one column per indicator | One row per value |
+| 42 to 46 | Settings of each group | Tuning on past data |
+| 47 | Build plan; TA-Lib from step 3 on | Own code for everything; `ta` |
+| 48 to 50 | Implementation of trend, momentum, volatility | See AGENTS.md |
+| 51 | Yahoo's rounding must not decide a signal | The daily `adj_close / close` factor |
+| 52 | Implementation of volume | MFI as 0 when no money flowed |
+| 53 | Implementation of structure | Nearest level; dropping broken or old levels |
+| 54 | A refused file replacement is tried again (10 retries, 0.5 seconds apart) | Stopping at the first refusal; no limit |
+| 55 | Yahoo's rounding must not decide OBV and SAR either | Leaving it as a known limit |
+
+## 3.9 Accepted risks and known limitations
+
+- **False price drops on four old "splits"** that Yahoo did not adjust properly: JCI 2007, EXPE 2011,
+  TMUS 2013, VTR 2015 (24% to 60%). Kept as delivered (decision 32); there may be others.
+- **A spin-off can take Yahoo some days to process fully** (IP, 3.7). A snapshot in between holds
+  half-adjusted data, and no check detects it.
+- **SAR can still depend on rounding in rare cases:** 5 days of JNJ in 2008 (decision 55).
+- **Early history is not reliable** for HUBB, AIG, AMCR, SW and FERG (dates in decision 32).
+- **Volume before a spin-off** is wrong for DD, WDC, FDX and probably HON (decision 38).
+- **Large special dividends** leave old structure levels too high (6 dividends above 5% since 2020;
+  GEN, February 2020, 42%).
+- **Support and resistance are the most recent levels, not the nearest** (the same one on only 20%
+  to 25% of the days since 2020). Resistance is blank on 8.7% of those days, usually because the
+  price is above all its past swing highs.
+- **Charts:** structure levels and dividend-adjusted overlays use different price bases, so they
+  cannot share one price scale over a long history. To solve in the visualisation phase.
+- **RSI, Stochastic, CCI and %B say nearly the same thing:** they count as one signal in any later
+  scoring (decisions 43 and 44).
+- Tables are overwritten on every run; there is no history of past values.
+
+## 3.10 Corrections and clarifications (do NOT reintroduce)
+
+| # | Wrong / old state | Correct state | Why |
+|---|---|---|---|
+| C20 | "Spin-off parents are generally not adjusted by Yahoo, so a price gap may appear" (1.10) | Yahoo records them as unusual splits and usually adjusts the history. Not always (3.9) | Checked on WDC, DD, FDX, HON and IP; **confirmed by the owner**. "There is no price gap", as a general rule, was wrong too |
+| C21 | Parabolic SAR shown from its first reversal (first version of decision 39) | Both possible starts are followed; blank until they agree | In 201 of 501 tickers it still depended on the initial guess |
+| C22 | "ADX and SAR are right because they match TA-Lib" | Both received the same wobbling prices; fixed by decision 51 | Yahoo rounds `adj_close`. ADX moved by more than 1 point on 4.0% of the days, SAR by more than 0.1% on 11.9% |
+| C23 | Two prices count as equal if they differ by less than 1e-9 | The limit is measured from Yahoo's own rounding | Yahoo rounds the stored prices too |
+| C24 | "TA-Lib returns 0 on frozen prices" | RSI returns 50; Stochastic and CCI return 0. All three are blanked | Checked on real calls |
+| C25 | "The frozen-price rule removes 401 swings" | It removes 150 | In the other 251 only the high or the low repeated while the price moved: real levels |
+| C26 | "`README.md` is empty" (1.14, 2.16, AGENTS.md) | It had content since 30 Nov 2026, but out of date; now updated | Nobody had opened it |
+| C27 | Reading `_manifest.json` during an extraction to follow its progress | Follow the log instead | The script replaces the manifest after every ticker; a program reading it at that moment can make Windows refuse. Most likely cause of the failed run `20261225T121411Z` (reproduced in a separate folder, [Likely]) |
+| C28 | "Decision 51 solved the rounding problem" | OBV and SAR still had it; completed by decision 55 | It was applied only to ADX and MFI. One snapshot could not show it; comparing two did |
+
+## 3.11 Files changed or created in this phase
+
+| File | Change |
+|---|---|
+| `src/indicators/*.py` (9 modules) | Created (steps 1 to 6) |
+| `src/common/table_files.py` | Created (safe writing moved out of `build_curated.py`) |
+| `src/common/paths.py` | Marts folder and manifest name added |
+| `src/transform/build_curated.py` | Uses `table_files.py`; rebuilt tables were byte-identical |
+| `config/settings.yaml` | Sections `marts`, `indicators` and `file_writing` added |
+| `src/common/files.py` | `replace_file` with a limited retry (decision 54), also used by `table_files.py` |
+| `tests/` | One test file per group, `test_files.py`, plus `price_basis`, `table_files`, `build_marts` and a shared helper |
+| `requirements.txt` | `TA-Lib` added (36 packages) |
+| `AGENTS.md` | Decisions 28 to 55; Git rules (no AI attribution); outdated notes removed; section 11 shortened |
+| `EVOLUTIONS.md` | Entries E3 ("reliable from" date) and E4 (app that pulls the data) |
+| `README.md` | Updated to the current state |
+| `src/indicators/.gitkeep` | Removed |
+
+## 3.12 Where we stopped
+
+- Indicators: **finished, verified, documented.** `data/marts/` holds snapshot `20261225`.
+- Open items (AGENTS.md section 10): scheduling (deferred); house-cleaning (later).
+- **Next phase: VISUALISATION** (marts to `reports/`). Start with theory; the first topic is the
+  price basis of the charts (3.9). No parameters or code before the owner agrees and says "go".

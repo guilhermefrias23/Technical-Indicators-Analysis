@@ -14,7 +14,6 @@ WHAT THIS MODULE DOES NOT DO
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
@@ -22,7 +21,7 @@ import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src.common.files import write_json_file
+from src.common.files import replace_file, write_json_file
 
 
 def _to_arrow_table(table_to_write: pd.DataFrame, date_column_names: list[str]) -> pa.Table:
@@ -72,5 +71,5 @@ def write_all_outputs(
             temporary_path.unlink(missing_ok=True)
         raise
     for final_path, temporary_path in temporary_paths.items():
-        os.replace(temporary_path, final_path)
+        replace_file(temporary_path, final_path)
     write_json_file(manifest, manifest_path)

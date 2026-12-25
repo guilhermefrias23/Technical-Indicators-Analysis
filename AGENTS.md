@@ -73,6 +73,11 @@ confirm which one is correct.
   a new package is required, install it inside the venv and refresh `requirements.txt`
   with `pip freeze` (exact command in section 3).
 
+### Git
+- **No AI attribution** in commit messages or pull request texts: no `Co-Authored-By` line, no
+  "Generated with" line, no session link. I am the only author shown on GitHub.
+- Commit, merge or push only when I ask.
+
 ---
 
 ## 2. Project goal
@@ -141,7 +146,7 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 11 | **Raw files are gzip-compressed NDJSON** (`.ndjson.gz`) | Plain NDJSON | Disk space (~116 MB per full snapshot compressed) |
 | 12 | **One snapshot per UTC day.** `snapshot_id` = UTC date only (`YYYYMMDD`). A second run on the same UTC day (normally only to replace a full dataset) **deletes that day's snapshot folder at the start** and does a full new download into it | Skip if complete; resume failed tickers; date+time id with or without a delete step (see `EVOLUTIONS.md`, E1) | Always a clean full run; folder, manifest and `universe.csv` always match; no extra disk space |
 | 13 | **House-cleaning process** (e.g. retention of old raw snapshots, old logs) is a **separate process, built later**, not part of the extraction script | | Separation of concerns |
-| 14 | **Quarantine for bad rows** (row-level). Leaning to option (a): remove only the bad row from curated, keep the ticker | (b) remove the whole ticker | Keeps tickers available. **How each indicator handles a missing day must be discussed thoroughly, case by case, before implementation** |
+| 14 | **Quarantine for bad rows** (row-level). Leaning to option (a): remove only the bad row from curated, keep the ticker | (b) remove the whole ticker | Keeps tickers available. **How each indicator handles a missing day must be discussed thoroughly, case by case, before implementation** (done: decisions 30 to 37) |
 | 15 | Scheduling (Windows Task Scheduler) | | **Deferred.** The job runs manually for now |
 | 16 | **No VWAP** | VWAP, including daily approximations (rolling or anchored VWAP from daily bars) | True VWAP needs intraday data, and we only download daily bars |
 | 17 | **No plausibility checks** in data quality (abnormal moves, volume spikes) | Flagging or quarantining large moves | yfinance values are trusted; an abnormal move may really have happened. Checks cover types, formats, lengths, ranges, consistency |
@@ -181,6 +186,8 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 51 | **Yahoo's rounding must not decide a signal** (correction of steps 1 and 2). (a) One adjustment factor for all the days between two dividends: the median of `adj_close / close` in that period, with ex-dates from `fact_corporate_actions`; the adjusted close stays within 0.0002% of Yahoo's `adj_close`. (b) In ADX, if the upward and downward moves are equal apart from Yahoo's rounding, neither counts. The rounding limit is 0.0000025 in price units plus 0.00003% of the price (`largest_rounding_difference` in `price_basis.py`). (c) The run stops if `adj_close / close` is more than 0.001% away from its period's factor (probably a missing dividend) | `adj_close / close` of each day (first version) | Yahoo rounds `adj_close`, so the factor wobbled by about 0.0001% a day and decided every comparison between equal prices. Rounding differences reach 0.6 times the limit; the smallest real move between two days without a dividend is more than 5 times the limit. Comparing with TA-Lib did not show it, because both received the same prices |
 | 52 | **Volume implementation (build step 5).** TA-Lib calculates OBV, A/D and MFI; Chaikin and average volume are our own code. (a) Adjusted prices (decision 51), volume as delivered. (b) OBV starts with the first day's volume and does not move on frozen days, even if a dividend moves the adjusted price. (c) MFI: a day whose average price is unchanged, apart from Yahoo's rounding, counts on neither side. (d) MFI is blank when the last 14 days are frozen (decision 36) **and also** when no money flowed in either direction in those days. (e) Chaikin is blank when the 20 days have no volume. (f) Blank first days: OBV and A/D none, MFI 14, Chaikin and average volume 19. (g) Units: shares for OBV, A/D and average volume; MFI 0 to 100; Chaikin -1 to 1 | Showing MFI as 0 when no money flowed (what TA-Lib does); letting rounding decide the side of an unchanged day (moved MFI by up to 100 points) | Zero divided by zero has no answer. MFI has 10,294 blank days after the first 14 (7,785 frozen, 2,509 without flow) in 28 tickers |
 | 53 | **Structure implementation (build step 6).** Our own code, stored split-adjusted prices (decision 29). (a) 52 weeks = 364 calendar days including today; blank until the ticker's first bar is 364 days old; missing days inside the window are ignored. Distance = `close / level - 1`, in %. (b) A swing must be strictly beyond the 10 days before and at least equal to the 10 days after. (c) No swing if the price jumped and then did not move at all on the 10 days after (high = low = the swing price); if only the high (or low) repeats while the rest of the price moves, it is a real level. (d) `swing_points` holds confirmed swings only: `ticker, swing_type (high/low), price, peak_date, confirmation_date`. (e) Support and resistance use a swing from its confirmation day on, compared with that day's close; a level equal to the close does not count. (f) A level the price already closed through counts again when the price comes back; there is no age limit; a broken resistance does not become support. (g) `warm_up_in_days` is blank for the 6 columns (varies by ticker) | Nearest level instead of the most recent; dropping broken or old levels | Since 2020 the most recent level is also the nearest on only 20% (resistance) and 25% (support) of the days: with decades of history some old level is almost always close to the price, mostly by coincidence. Levels already closed through: about 10% of the days. **Known limits:** large special dividends leave old levels too high (6 dividends above 5% since 2020; GEN, February 2020, 42%); charts cannot show these levels and the dividend-adjusted averages on the same price scale over a long history (to solve in the charts phase) |
+| 54 | **A refused file replacement is tried again**: up to 10 retries, 0.5 seconds apart, then the original error stops the run. One function (`replace_file` in `src/common/files.py`) for every output; numbers in `config/settings.yaml` (`file_writing`) | Stopping at the first refusal; waiting without a limit | Windows can refuse to replace a file that another program has open. On 25 Dec 2026 this stopped an extraction at ticker 208 of 501 (run `20261225T121411Z`) |
+| 55 | **Yahoo's rounding must not decide OBV and Parabolic SAR either** (completes decision 51, same limit). OBV: a day whose adjusted close is unchanged apart from Yahoo's rounding does not move the total. SAR: prices that differ by no more than the rounding count as equal, so they touch the SAR but are not a new high or low | Leaving it as a known limit | When a price falls by exactly its dividend, the adjusted price is unchanged and rounding decided the direction. Between snapshots `20261210` and `20261225` this changed 114 OBV steps (81 tickers) and 211 SAR days (11 tickers), IP left out. With the fix: 0 and 5 (JNJ, 2008) |
 
 ---
 
@@ -204,7 +211,7 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 ```
 Technical Indicators/
 ├── AGENTS.md                  # this file
-├── README.md                  # empty
+├── README.md                  # overview for GitHub visitors
 ├── CONTEXT.md                 # track history by phase (read right after this file)
 ├── EVOLUTIONS.md              # possible future evolutions
 ├── .gitignore                 # ignores .venv, caches, .env
@@ -332,17 +339,21 @@ kept, renamed the same way.
   change over time. This is why we take a **full snapshot every run** (decision 5).
 - Yahoo's `close` with `auto_adjust=False` is already split-adjusted but not dividend-adjusted;
   `adj_close` is split and dividend adjusted. [Likely, to verify on real data]
-- Yahoo records **spin-offs** as unusual "splits" on the parent and adjusts its price history,
-  so there is no price gap. Checked on snapshot `20261210`: WDC (1.323), DD (2.39),
-  FDX (1.241), HON (0.9535). [Certain for these four] So some `split` rows in
-  `fact_corporate_actions` are not real splits.
+- Yahoo records **spin-offs** as unusual "splits" on the parent and **usually** adjusts its price
+  history, so there is no price gap. Checked: WDC (1.323), DD (2.39), FDX (1.241), HON (0.9535),
+  IP (1.118). [Certain for these five] So some `split` rows in `fact_corporate_actions` are not
+  real splits.
+- **Exceptions, with a false drop in `close` on the day:** JCI 2007-07-02 (-60%), EXPE 2011-12-21
+  (-51%), TMUS 2013-05-01 (-30%), VTR 2015-08-18 (-24%). Kept as delivered (decision 32):
+  indicators around those dates are not reliable. There may be others.
 - Which price each indicator uses (close vs adj_close): decided, see decision 29.
 
 ---
 
 ## 9. Planned scope beyond ingest (from the original project brief; to be discussed step by step)
 
-Nothing below is decided in detail. Treat it as direction, discuss theory first.
+The data-quality checks and the indicators are done. The visualisation is not decided in detail:
+treat it as direction, discuss theory first.
 
 ### Target model (star schema, DuckDB over Parquet, no database server)
 - `dim_instrument` (from universe.csv: symbol, name, sector, subsector, active, added_on)
@@ -352,15 +363,14 @@ Nothing below is decided in detail. Treat it as direction, discuss theory first.
 - Indicator tables in `data/marts/`: decision 41 (replaces the earlier `fact_indicators` idea)
 - Timestamps in UTC; display in exchange local time.
 
-### Data-quality checks (next topic to define)
-Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC consistency
-(low <= open/close <= high), gaps vs the NYSE trading calendar.
+### Data-quality checks: DONE
+Rules in `config/quality_rules.yaml` (decisions 17 to 20).
 
-### Technical indicators (computed locally with TA-Lib and our own code, decision 47)
+### Technical indicators: DONE (computed locally with TA-Lib and our own code, decision 47)
 - Agreed list: decision 28. Price basis: decision 29.
 - Rules: always state parameters (e.g. RSI(14), MACD(12,26,9)); respect warm-up periods
   (no value before enough history); state limitations; compare timeframes for confluence.
-- **Handling of missing days (quarantined rows) must be discussed per indicator** (decision 14).
+- Missing days and frozen prices: decisions 30 to 37.
 
 ### Visualisation
 - Plotly, standalone HTML in `reports/`.
@@ -376,11 +386,11 @@ Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC co
 
 1. **Data-quality checks:** DONE, rules in `config/quality_rules.yaml` (decisions 17 to 20),
    implemented in `src/quality/quality_checks.py` (step 2.6).
-2. **Missing-day handling per indicator** (case by case, after the checks are defined).
+2. ~~Missing-day handling per indicator~~: DONE (decisions 30 to 37).
 3. **Scheduling on Windows 11** (deferred; manual runs for now).
 4. **House-cleaning process** for old snapshots and logs (separate, later).
 5. ~~Moving settings and shared helpers~~: DONE in step 2.5 (decision 23).
-6. `README.md` is empty.
+6. ~~`README.md`~~: updated when the indicators phase was closed.
 7. ~~TECH and AES collapsed to 1 row each in snapshot `20261210`~~: delisted. Owner set both
    to `active = FALSE`; stale-ticker check added to ingest (decision 24); snapshot
    `20261210` re-extracted with 501 tickers.
@@ -389,95 +399,18 @@ Candidates from the brief: nulls, duplicates, negative prices or volume, OHLC co
 
 ## 11. Where we stopped
 
-Ingest is finished and validated on real runs. The **transform** phase
-(raw -> quarantine / curated) is finished. Plan of this phase: 2.1 profile the raw data
-(read-only), 2.2 define the data-quality checks, 2.3 separate bars from corporate actions,
-2.4 design the curated layer, 2.5 shared helpers, 2.6 build and test.
+The details of each phase (steps, run results, checks, corrections) are in CONTEXT.md.
 
-**Step 2.1 done for AAPL only:** `src/quality/data_profiling.py` (run:
-`.venv/Scripts/python.exe -m src.quality.data_profiling`) profiled `AAPL.ndjson.gz` of
-snapshot `20261129` and saved `data/meta/profiling/data_profiling_AAPL_20261129.md`.
-The profiling was exploratory and is not extended to other tickers (owner decision).
+| Phase | Status | Details |
+|---|---|---|
+| 1. Raw extraction | DONE (29 Nov 2026) | CONTEXT.md section 1 |
+| 2. Quality and curated data | DONE (10 Dec 2026) | CONTEXT.md section 2 |
+| 3. Indicators (curated to marts) | DONE (25 Dec 2026), all seven steps of decision 47 | CONTEXT.md section 3 |
+| 4. Visualisation (marts to `reports/`) | Not started, theory first | |
 
-**Step 2.2 done:** `config/quality_rules.yaml` holds the agreed rules (decisions 17 to 20).
-R17 validated with `src/quality/validate_trading_calendar.py` (report
-`data/meta/profiling/trading_calendar_validation_20261129.md`): 0 rows rejected.
-**Step 2.3 done (design only):** bars and corporate actions separated by column after the
-checks (decision 21).
-**Step 2.4 done (design only):** curated layer design agreed (decision 22).
-**Step 2.5 done:** shared helpers in `src/common/`, settings in `config/settings.yaml`,
-scripts run as modules (decision 23). `pyyaml` installed. `quality_rules.yaml` fixed to be
-valid YAML (`file_level_checks` now has `action_on_failure` + `checks`; no rule changed).
-**Stale-ticker check added to ingest** (decision 24) after TECH and AES were delisted;
-snapshot `20261210` re-extracted for the 501 active tickers.
-Next: step 2.6 (install `pyarrow`, `duckdb`, `pytest`; build the transform and its tests),
-assumptions first.
-**Step 2.6 done:** `src/quality/quality_checks.py` (the checks, with a YAML/code id
-cross-check) and `src/transform/build_curated.py` (the transform, decision 26). 29 pytest
-tests pass (`.venv/Scripts/python.exe -m pytest tests`). Real run on snapshot `20261210`
-(run `20261210T121921Z`, ~2 min): 4,387,693 rows read = 4,387,691 in `fact_bars` + 2
-quarantined; 50,893 corporate actions (49,390 dividends, 1,503 splits); `dim_instrument`
-503 rows; `dim_date` 16,344 trading days. Quarantined: HUBB 1977-08-08 (a 4:3 split row
-with no prices, R01: the split is NOT in `fact_corporate_actions`) and HUBB 2021-05-05
-(open below low, R14).
+**Current state of the marts:** built from snapshot `20261225` (last session 2026-12-24); 48
+indicator columns for 501 tickers, 4,393,202 rows per daily table, 274,992 swing points, 1.87 GB.
+148 pytest tests pass.
 
-**The transform phase is DONE.** Open item 8 decided (decision 27). CONTEXT.md section 2
-("Quality and Curated Data Creation") written. Pending: commit. Next phase: indicators
-(theory first). Theory agreed: scope and price basis (decisions 28 and 29), missing days
-and frozen prices (30 to 37), warm-up (39), full-history calculation (40), marts layout (41). Parameters
-agreed for all groups (42 to 46). **The indicator theory is complete.** Build plan: decision 47.
-
-**Build step 1 (base) done** (24 Dec 2026): `src/common/table_files.py` (safe writing, moved
-from `build_curated.py`; a rebuild of curated gave byte-identical tables),
-`src/indicators/price_basis.py` (adjusted prices, frozen prices), `data_report.py`,
-`build_marts.py`, all settings in `config/settings.yaml`. 39 pytest tests pass. Real run
-`20261224T225742Z` on snapshot `20261210` (~3 s): `indicator_data_report` with 501 tickers,
-123 missing days (HUBB 122, LMT 1), 34,042 frozen days in 254 tickers.
-
-**Build step 2 (trend) done** (25 Dec 2026, decision 48): `src/indicators/averages.py` and
-`trend.py`, 19 columns in `indicators_trend`, plus `dim_indicator`. 72 pytest tests pass. Real run
-`20261225T005628Z` on snapshot `20261210` (~18 s): 4,387,691 rows, the same as `fact_bars`, 752 MB.
-Stored values compared with TA-Lib for every ticker after its first 1,000 days (SMA 200, EMA 50,
-MACD, ADX, +DI, -DI, SAR): identical, except HUBB's ADX on 13 days of August 1977 (up to 1.3
-points; TA-Lib pauses ADX on frozen prices, ours continues underneath). SAR is blank for the
-first 13 days (median), 97 at most. 13 tickers have extra blank ADX days because of frozen
-prices, mostly HUBB (about 5,400).
-
-**Build step 3 (momentum) done** (25 Dec 2026, decision 49): `src/indicators/momentum.py`, 8
-columns in `indicators_momentum`. 86 pytest tests pass. Real run `20261225T014407Z` on snapshot
-`20261210` (~27 s for both groups): 4,387,691 rows, 357 MB; the trend table is byte-identical to
-step 2. All stored values of the 8 columns recalculated with formulas of our own for every
-ticker: identical (largest difference 0.000000001). No blank since 2025 other than the warm-up of
-recent listings. The two tables use 1.1 GB for 27 columns, so all 48 columns would need about
-2 GB (decision 46 estimated 1.7 GB).
-
-**Build step 4 (volatility) done** (25 Dec 2026, decision 50): `src/indicators/volatility.py`, 10
-columns in `indicators_volatility`. 97 pytest tests pass. Real run `20261225T102005Z` on snapshot
-`20261210` (~36 s for the three groups): 4,387,691 rows, 447 MB; the trend and momentum tables are
-byte-identical to step 3. All stored values of the 10 columns recalculated with formulas of our own
-for every ticker: identical (largest difference 0.00000006). %B has 8,638 extra blank days in 25
-tickers (mostly HUBB, 5,445), none since 2025. The three tables use 1.56 GB for 37 columns.
-
-**Correction of ADX and Parabolic SAR done** (25 Dec 2026, decision 51), found while preparing step
-5. Real run `20261225T113939Z`: compared with the previous values, ADX moved by more than 1 point on
-175,002 days (4.0%, 2,636 since 2020), +DI and -DI on about 77,400 days each (1.8%), and SAR by more
-than 0.1% of the price on 520,319 days (11.9%, 11,126 since 2020). On the last day, ADX moved by at
-most 1.1 points. All the other columns moved only by rounding. ADX, +DI, -DI and SAR recalculated
-separately for every ticker with more than 1,200 days: equal, except 2 dividend days of LUV where
-the check used a looser limit. 102 pytest tests pass, now including prices with ties.
-
-**Build step 5 (volume) done** (25 Dec 2026, decision 52): `src/indicators/volume.py`, 5 columns in
-`indicators_volume`. 115 pytest tests pass. Real run `20261225T114157Z` on snapshot `20261210`
-(~45 s for the four groups): 4,387,691 rows, 212 MB; the other tables did not change. All stored
-values of the 5 columns recalculated with formulas of our own for every ticker: identical, with the
-same blanks. The four tables use 1.76 GB for 42 columns.
-
-**Build step 6 (structure) done** (25 Dec 2026, decision 53): `src/indicators/structure.py`, 6 columns
-in `indicators_structure`, plus `swing_points`. 135 pytest tests pass, including one that cuts the
-history at several dates and checks that no past value changes. Real run `20261225T115531Z` on snapshot
-`20261210` (~58 s for the five groups): 4,387,691 rows, 102 MB; 274,577 swings (137,428 highs, 137,149
-lows); the other indicator tables are byte-identical. All stored values and swings recalculated with a
-different method for every ticker: identical, with the same blanks. Since 2020, resistance is blank on
-8.7% of the days (usually the price is above all its past swing highs) and support on 0.2%. All 48
-columns are built; with `swing_points` they use 1.87 GB.
-Next: step 7 (close of the phase), only after the owner says "go".
+**Next:** phase 4 (visualisation), theory first. Its first topic: structure levels and dividend-adjusted overlays use different
+price bases (decisions 29 and 53).
