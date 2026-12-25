@@ -48,6 +48,7 @@ profiling:
 marts:
   indicators_trend_file_name: indicators_trend.parquet
   indicators_momentum_file_name: indicators_momentum.parquet
+  indicators_volatility_file_name: indicators_volatility.parquet
   dim_indicator_file_name: dim_indicator.parquet
   indicator_data_report_file_name: indicator_data_report.parquet
 

@@ -1,7 +1,7 @@
 """
 Indicators step: builds data/marts/ from the curated layer (decisions 28 to 47 in AGENTS.md).
 
-BUILT SO FAR: the base, the trend and the momentum groups (build steps 1 to 3). The other groups follow.
+BUILT SO FAR: the base and the trend, momentum and volatility groups (build steps 1 to 4). The other groups follow.
 
 WHAT THIS SCRIPT DOES, IN ORDER
   1. Reads the curated manifest. Stops if it does not exist.
@@ -12,8 +12,8 @@ WHAT THIS SCRIPT DOES, IN ORDER
      writes it to '<name>.tmp'. Stops if a table does not have exactly the rows of fact_bars.
   5. Builds dim_indicator: one row per indicator column (settings, unit, price basis, warm-up).
   6. Renames all the '.tmp' files (overwrite), the marts manifest last. In data/marts/:
-     indicators_trend, indicators_momentum, dim_indicator, indicator_data_report (.parquet),
-     _marts_manifest.json
+     indicators_trend, indicators_momentum, indicators_volatility, dim_indicator,
+     indicator_data_report (.parquet), _marts_manifest.json
 
 WHAT THIS SCRIPT DOES NOT DO
   - Modify curated data, or keep older versions of the marts.
@@ -48,6 +48,7 @@ from src.indicators.data_report import build_indicator_data_report, report_date_
 from src.indicators.momentum import calculate_momentum_indicators, describe_momentum_indicators
 from src.indicators.price_basis import add_adjusted_prices
 from src.indicators.trend import calculate_trend_indicators, describe_trend_indicators
+from src.indicators.volatility import calculate_volatility_indicators, describe_volatility_indicators
 
 
 class CuratedLayerNotUsable(Exception):
@@ -62,6 +63,7 @@ class IndicatorTableNotComplete(Exception):
 indicator_groups: dict[str, tuple[Callable, Callable]] = {
     "indicators_trend": (calculate_trend_indicators, describe_trend_indicators),
     "indicators_momentum": (calculate_momentum_indicators, describe_momentum_indicators),
+    "indicators_volatility": (calculate_volatility_indicators, describe_volatility_indicators),
 }
 
 

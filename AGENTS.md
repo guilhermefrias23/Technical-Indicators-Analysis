@@ -177,6 +177,7 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 47 | **Build plan (phase 3), one step per owner "go":** 1 base, 2 trend, 3 momentum, 4 volatility, 5 volume, 6 structure, 7 close. One file per group in `src/indicators/` (calculation only, reusable by a future app); `src/indicators/build_marts.py` runs everything, writes one ticker at a time to the `.tmp` files, and stops if curated has no manifest or does not match it. Settings in `config/settings.yaml`. **Who calculates (changed 25 Dec 2026, before step 3):** TA-Lib calculates RSI, Stochastic, CCI, ROC, Bollinger, ATR, MFI, OBV and A/D; Keltner combines TA-Lib's ATR with our EMA; our own code calculates historical volatility, Chaikin, structure and the trend group (step 2, already built and equal to TA-Lib, not rewritten). Our rules (warm-up, blanks on frozen prices) are applied on top of TA-Lib's values. **Tests:** what TA-Lib calculates is compared with a short formula of ours or an example worked out by hand; the trend group is compared with TA-Lib; the rest uses examples worked out by hand. Until step 6 is done, `data/marts/` holds only the groups already built | `ta` (pip found no ready-made version for our setup); our own code for every indicator (first version of this decision); rewriting the trend group with TA-Lib; relying on knowledge alone as the check | Widely used and reviewed formulas are safer than new ones. A wrong formula, or a wrong call to TA-Lib, does not crash, it draws a believable line, so an independent check is still needed |
 | 48 | **Trend implementation (build step 2).** (a) **Parabolic SAR:** its first direction is a guess, so both guesses (rising, falling) are followed and it is blank until they agree; from then on they are identical. (b) Averages with memory calculated by our code (trend group, Keltner's EMA) start from the first available value; those calculated by TA-Lib (RSI, ATR) start from its average of the first N changes, and the 1% rule (decision 39) is counted from there, so RSI 14 has 77 blank days instead of 64. (c) ADX starts on day 2 (it needs a previous day); ADX, +DI and -DI are blank when the last 14 available days are frozen, the calculation continues underneath, and they wait until the price has moved if it never did since the start. (d) Ichimoku uses adjusted highs and lows; each line appears when its own window is full. (e) `dim_indicator` columns: `column_name, indicator_name, indicator_group, settings, unit, price_basis, warm_up_in_days` (first available days without a value; blank for SAR, which varies by ticker), `warm_up_rule`. (f) For the trend group, TA-Lib is compared loosely on the first day shown and strictly once the start has no effect | SAR from its first reversal (old decision 39); starting averages from the mean of the first N days | In 201 of 501 tickers the SAR still depended on the guess after both versions had reversed (up to 97 days). The two ways to start an EMA differ by 0.04% (EMA 20) and 0.07% (EMA 50) on the first day shown (medians) |
 | 49 | **Momentum implementation (build step 3).** TA-Lib calculates, our rules blank (decision 47). (a) RSI and ROC use `adj_close`; Stochastic and CCI use adjusted high, low and close. (b) Blank first days: RSI 7: 37, RSI 14: 77, both Stochastic lines: 17 (TA-Lib starts them together), CCI 20: 19, ROC: 21, 63, 252. (c) RSI and CCI are blank when their last N days are frozen. (d) %K averages 3 raw values and is blank if **any** of them comes from a frozen window; %D is blank if any %K it needs is blank. (e) CCI is also blank when the average price (high, low, close) is the same on all 20 days although each day has a range (zero divided by zero). (f) Stochastic is limited to 0 to 100 (computer rounding). (g) The CCI constant 0.015 is built into TA-Lib, so it is recorded in `dim_indicator` and not in `settings.yaml` | Keeping TA-Lib's values on frozen prices; showing CCI as 0 when it has no spread | On a frozen price TA-Lib returns RSI 50, Stochastic 0 and CCI 0, which look like real values. Case (e): 211 days in 7 tickers, all in 1990 or earlier |
+| 50 | **Volatility implementation (build step 4).** TA-Lib calculates Bollinger and ATR; Keltner is our EMA 20 with TA-Lib's ATR 10; historical volatility is our own code (decision 47). (a) Bollinger and historical volatility use `adj_close`; ATR and Keltner also use adjusted high and low. (b) Blank first days: Bollinger 19, ATR 14: 77, Keltner 54, historical volatility 21 and 252. (c) %B is blank when the bands have no width **and also** when the stored price is frozen for the whole 20 days; everything else is calculated normally on frozen prices (decision 35). (d) Lower bands at or below zero are kept as calculated. (e) %B scale: 0 = lower band, 1 = upper band, can go outside. (f) Historical volatility is annualised, in %, and exactly 0 when the price did not change | Showing %B when only a dividend moved the adjusted price; cutting the lower bands at zero | A dividend inside a frozen stretch gives the bands a small width that no trade caused (922 days in 5 tickers, mostly HUBB). Lower band at or below zero: 164 Bollinger days in 14 tickers, 237 Keltner days in 2 tickers |
 
 ---
 
@@ -216,7 +217,8 @@ Technical Indicators/
 │   ├── quality/               # data_profiling.py, validate_trading_calendar.py (read-only), quality_checks.py
 │   ├── transform/             # build_curated.py: raw -> curated (+ quarantine)
 │   ├── indicators/            # build_marts.py: curated -> marts; price_basis.py, data_report.py,
-│   │                          #   averages.py (EMA, Wilder), trend.py, momentum.py (other groups to come)
+│   │                          #   averages.py (EMA, Wilder), trend.py, momentum.py, volatility.py
+│   │                          #   (volume and structure to come)
 │   └── viz/                   # charts -> reports/. Later, empty
 ├── data/                      # contents git-ignored, folder structure kept (.gitkeep)
 │   ├── raw/                   # immutable downloads
@@ -226,7 +228,7 @@ Technical Indicators/
 │   └── meta/
 │       ├── logs/              # run logs and failed-tickers reports
 │       └── profiling/         # data profiling reports (data_profiling_<TICKER>_<snapshot_id>.md)
-├── tests/                     # pytest: quality checks, transform, stale-ticker check, marts, trend, momentum
+├── tests/                     # pytest: quality checks, transform, stale-ticker check, marts, trend, momentum, volatility
 └── reports/                   # HTML charts / dashboards (committed to GitHub)
 ```
 
@@ -445,4 +447,11 @@ step 2. All stored values of the 8 columns recalculated with formulas of our own
 ticker: identical (largest difference 0.000000001). No blank since 2025 other than the warm-up of
 recent listings. The two tables use 1.1 GB for 27 columns, so all 48 columns would need about
 2 GB (decision 46 estimated 1.7 GB).
-Next: step 4 (volatility), only after the owner says "go"; list its assumptions first.
+
+**Build step 4 (volatility) done** (25 Dec 2026, decision 50): `src/indicators/volatility.py`, 10
+columns in `indicators_volatility`. 97 pytest tests pass. Real run `20261225T102005Z` on snapshot
+`20261210` (~36 s for the three groups): 4,387,691 rows, 447 MB; the trend and momentum tables are
+byte-identical to step 3. All stored values of the 10 columns recalculated with formulas of our own
+for every ticker: identical (largest difference 0.00000006). %B has 8,638 extra blank days in 25
+tickers (mostly HUBB, 5,445), none since 2025. The three tables use 1.56 GB for 37 columns.
+Next: step 5 (volume), only after the owner says "go"; list its assumptions first.

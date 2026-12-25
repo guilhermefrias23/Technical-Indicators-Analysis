@@ -25,10 +25,7 @@ from __future__ import annotations
 import pandas as pd
 import talib
 
-from src.indicators.averages import (
-    days_until_starting_value_is_negligible,
-    weight_of_newest_value_in_wilder_average,
-)
+from src.indicators.averages import warm_up_of_talib_wilder_average
 from src.indicators.price_basis import find_frozen_windows
 
 # Built into TA-Lib, cannot be changed. Kept here only to describe the indicator.
@@ -36,16 +33,6 @@ commodity_channel_index_constant_in_talib = 0.015
 
 # TA-Lib's code for "smooth with a simple moving average".
 talib_simple_moving_average = 0
-
-
-def relative_strength_index_warm_up(length_in_days: int, maximum_weight_of_starting_value: float) -> int:
-    """
-    TA-Lib starts from the average of the first length_in_days changes (its first value comes
-    after length_in_days days); that start must then weigh less than the maximum (decision 48).
-    """
-    return length_in_days + days_until_starting_value_is_negligible(
-        weight_of_newest_value_in_wilder_average(length_in_days), maximum_weight_of_starting_value
-    )
 
 
 def relative_strength_index(
@@ -59,7 +46,7 @@ def relative_strength_index(
         talib.RSI(ticker_bars["adjusted_close"].to_numpy(dtype="float64"), timeperiod=length_in_days),
         index=ticker_bars.index,
     )
-    rsi.iloc[: relative_strength_index_warm_up(length_in_days, maximum_weight_of_starting_value)] = float("nan")
+    rsi.iloc[: warm_up_of_talib_wilder_average(length_in_days, maximum_weight_of_starting_value)] = float("nan")
     return rsi.mask(find_frozen_windows(ticker_bars, length_in_days))
 
 
@@ -190,7 +177,7 @@ def describe_momentum_indicators(indicator_settings: dict) -> list[dict]:
     for length in momentum_settings["relative_strength_index_lengths"]:
         add_description(
             f"rsi_{length}", "Relative strength index", f"length {length}", "index 0 to 100",
-            relative_strength_index_warm_up(length, maximum_weight),
+            warm_up_of_talib_wilder_average(length, maximum_weight),
             f"blank until the starting value (average of the first {length} changes) weighs less than {maximum_weight:.0%}",
         )
 
