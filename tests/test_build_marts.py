@@ -79,11 +79,11 @@ def test_report_counts_missing_and_frozen_days(curated, tmp_path):
     assert manifest["snapshot_id"] == "20261210" and manifest["curated_run_id"] == "curated-run"
     assert manifest["rows_per_table"] == {
         "indicators_trend": 9, "indicators_momentum": 9, "indicators_volatility": 9,
-        "dim_indicator": 37, "indicator_data_report": 2,
+        "indicators_volume": 9, "dim_indicator": 42, "indicator_data_report": 2,
     }
 
 
-@pytest.mark.parametrize("group", ["trend", "momentum", "volatility"])
+@pytest.mark.parametrize("group", ["trend", "momentum", "volatility", "volume"])
 def test_indicator_tables_match_fact_bars_and_dim_indicator(curated, tmp_path, group):
     run(curated, tmp_path / "marts")
     table_path = tmp_path / "marts" / f"indicators_{group}.parquet"

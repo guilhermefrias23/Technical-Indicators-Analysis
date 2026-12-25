@@ -179,6 +179,7 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 49 | **Momentum implementation (build step 3).** TA-Lib calculates, our rules blank (decision 47). (a) RSI and ROC use `adj_close`; Stochastic and CCI use adjusted high, low and close. (b) Blank first days: RSI 7: 37, RSI 14: 77, both Stochastic lines: 17 (TA-Lib starts them together), CCI 20: 19, ROC: 21, 63, 252. (c) RSI and CCI are blank when their last N days are frozen. (d) %K averages 3 raw values and is blank if **any** of them comes from a frozen window; %D is blank if any %K it needs is blank. (e) CCI is also blank when the average price (high, low, close) is the same on all 20 days although each day has a range (zero divided by zero). (f) Stochastic is limited to 0 to 100 (computer rounding). (g) The CCI constant 0.015 is built into TA-Lib, so it is recorded in `dim_indicator` and not in `settings.yaml` | Keeping TA-Lib's values on frozen prices; showing CCI as 0 when it has no spread | On a frozen price TA-Lib returns RSI 50, Stochastic 0 and CCI 0, which look like real values. Case (e): 211 days in 7 tickers, all in 1990 or earlier |
 | 50 | **Volatility implementation (build step 4).** TA-Lib calculates Bollinger and ATR; Keltner is our EMA 20 with TA-Lib's ATR 10; historical volatility is our own code (decision 47). (a) Bollinger and historical volatility use `adj_close`; ATR and Keltner also use adjusted high and low. (b) Blank first days: Bollinger 19, ATR 14: 77, Keltner 54, historical volatility 21 and 252. (c) %B is blank when the bands have no width **and also** when the stored price is frozen for the whole 20 days; everything else is calculated normally on frozen prices (decision 35). (d) Lower bands at or below zero are kept as calculated. (e) %B scale: 0 = lower band, 1 = upper band, can go outside. (f) Historical volatility is annualised, in %, and exactly 0 when the price did not change | Showing %B when only a dividend moved the adjusted price; cutting the lower bands at zero | A dividend inside a frozen stretch gives the bands a small width that no trade caused (922 days in 5 tickers, mostly HUBB). Lower band at or below zero: 164 Bollinger days in 14 tickers, 237 Keltner days in 2 tickers |
 | 51 | **Yahoo's rounding must not decide a signal** (correction of steps 1 and 2). (a) One adjustment factor for all the days between two dividends: the median of `adj_close / close` in that period, with ex-dates from `fact_corporate_actions`; the adjusted close stays within 0.0002% of Yahoo's `adj_close`. (b) In ADX, if the upward and downward moves are equal apart from Yahoo's rounding, neither counts. The rounding limit is 0.0000025 in price units plus 0.00003% of the price (`largest_rounding_difference` in `price_basis.py`). (c) The run stops if `adj_close / close` is more than 0.001% away from its period's factor (probably a missing dividend) | `adj_close / close` of each day (first version) | Yahoo rounds `adj_close`, so the factor wobbled by about 0.0001% a day and decided every comparison between equal prices. Rounding differences reach 0.6 times the limit; the smallest real move between two days without a dividend is more than 5 times the limit. Comparing with TA-Lib did not show it, because both received the same prices |
+| 52 | **Volume implementation (build step 5).** TA-Lib calculates OBV, A/D and MFI; Chaikin and average volume are our own code. (a) Adjusted prices (decision 51), volume as delivered. (b) OBV starts with the first day's volume and does not move on frozen days, even if a dividend moves the adjusted price. (c) MFI: a day whose average price is unchanged, apart from Yahoo's rounding, counts on neither side. (d) MFI is blank when the last 14 days are frozen (decision 36) **and also** when no money flowed in either direction in those days. (e) Chaikin is blank when the 20 days have no volume. (f) Blank first days: OBV and A/D none, MFI 14, Chaikin and average volume 19. (g) Units: shares for OBV, A/D and average volume; MFI 0 to 100; Chaikin -1 to 1 | Showing MFI as 0 when no money flowed (what TA-Lib does); letting rounding decide the side of an unchanged day (moved MFI by up to 100 points) | Zero divided by zero has no answer. MFI has 10,294 blank days after the first 14 (7,785 frozen, 2,509 without flow) in 28 tickers |
 
 ---
 
@@ -218,8 +219,8 @@ Technical Indicators/
 │   ├── quality/               # data_profiling.py, validate_trading_calendar.py (read-only), quality_checks.py
 │   ├── transform/             # build_curated.py: raw -> curated (+ quarantine)
 │   ├── indicators/            # build_marts.py: curated -> marts; price_basis.py, data_report.py,
-│   │                          #   averages.py (EMA, Wilder), trend.py, momentum.py, volatility.py
-│   │                          #   (volume and structure to come)
+│   │                          #   averages.py (EMA, Wilder), trend.py, momentum.py, volatility.py,
+│   │                          #   volume.py (structure to come)
 │   └── viz/                   # charts -> reports/. Later, empty
 ├── data/                      # contents git-ignored, folder structure kept (.gitkeep)
 │   ├── raw/                   # immutable downloads
@@ -229,7 +230,7 @@ Technical Indicators/
 │   └── meta/
 │       ├── logs/              # run logs and failed-tickers reports
 │       └── profiling/         # data profiling reports (data_profiling_<TICKER>_<snapshot_id>.md)
-├── tests/                     # pytest: quality checks, transform, stale-ticker check, marts, trend, momentum, volatility
+├── tests/                     # pytest: quality checks, transform, stale-ticker check, marts, all indicator groups
 └── reports/                   # HTML charts / dashboards (committed to GitHub)
 ```
 
@@ -463,4 +464,10 @@ than 0.1% of the price on 520,319 days (11.9%, 11,126 since 2020). On the last d
 most 1.1 points. All the other columns moved only by rounding. ADX, +DI, -DI and SAR recalculated
 separately for every ticker with more than 1,200 days: equal, except 2 dividend days of LUV where
 the check used a looser limit. 102 pytest tests pass, now including prices with ties.
-Next: step 5 (volume), assumptions agreed.
+
+**Build step 5 (volume) done** (25 Dec 2026, decision 52): `src/indicators/volume.py`, 5 columns in
+`indicators_volume`. 115 pytest tests pass. Real run `20261225T114157Z` on snapshot `20261210`
+(~45 s for the four groups): 4,387,691 rows, 212 MB; the other tables did not change. All stored
+values of the 5 columns recalculated with formulas of our own for every ticker: identical, with the
+same blanks. The four tables use 1.76 GB for 42 columns.
+Next: step 6 (structure), only after the owner says "go"; list its assumptions first.

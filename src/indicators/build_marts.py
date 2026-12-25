@@ -1,7 +1,7 @@
 """
 Indicators step: builds data/marts/ from the curated layer (decisions 28 to 47 in AGENTS.md).
 
-BUILT SO FAR: the base and the trend, momentum and volatility groups (build steps 1 to 4). The other groups follow.
+BUILT SO FAR: the base and the trend, momentum, volatility and volume groups (steps 1 to 5). The other groups follow.
 
 WHAT THIS SCRIPT DOES, IN ORDER
   1. Reads the curated manifest. Stops if it does not exist.
@@ -13,8 +13,8 @@ WHAT THIS SCRIPT DOES, IN ORDER
      or if the dividend adjustment of a price changes without a dividend.
   5. Builds dim_indicator: one row per indicator column (settings, unit, price basis, warm-up).
   6. Renames all the '.tmp' files (overwrite), the marts manifest last. In data/marts/:
-     indicators_trend, indicators_momentum, indicators_volatility, dim_indicator,
-     indicator_data_report (.parquet), _marts_manifest.json
+     indicators_trend, indicators_momentum, indicators_volatility, indicators_volume,
+     dim_indicator, indicator_data_report (.parquet), _marts_manifest.json
 
 WHAT THIS SCRIPT DOES NOT DO
   - Modify curated data, or keep older versions of the marts.
@@ -50,6 +50,7 @@ from src.indicators.momentum import calculate_momentum_indicators, describe_mome
 from src.indicators.price_basis import add_adjusted_prices
 from src.indicators.trend import calculate_trend_indicators, describe_trend_indicators
 from src.indicators.volatility import calculate_volatility_indicators, describe_volatility_indicators
+from src.indicators.volume import calculate_volume_indicators, describe_volume_indicators
 
 
 class CuratedLayerNotUsable(Exception):
@@ -65,6 +66,7 @@ indicator_groups: dict[str, tuple[Callable, Callable]] = {
     "indicators_trend": (calculate_trend_indicators, describe_trend_indicators),
     "indicators_momentum": (calculate_momentum_indicators, describe_momentum_indicators),
     "indicators_volatility": (calculate_volatility_indicators, describe_volatility_indicators),
+    "indicators_volume": (calculate_volume_indicators, describe_volume_indicators),
 }
 
 
