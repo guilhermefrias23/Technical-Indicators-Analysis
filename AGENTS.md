@@ -76,7 +76,8 @@ confirm which one is correct.
 ### Git
 - **No AI attribution** in commit messages or pull request texts: no `Co-Authored-By` line, no
   "Generated with" line, no session link. I am the only author shown on GitHub.
-- Commit, merge or push only when I ask.
+- Work directly on `main`: no branches.
+- Commit or push only when I ask.
 
 ---
 
@@ -372,13 +373,50 @@ Rules in `config/quality_rules.yaml` (decisions 17 to 20).
   (no value before enough history); state limitations; compare timeframes for confluence.
 - Missing days and frozen prices: decisions 30 to 37.
 
-### Visualisation
+### Visualisation (phase 4: ideas collected so far, theory first)
+
+**From the original brief:**
 - Plotly, standalone HTML in `reports/`.
 - Candlesticks + volume panel + overlays (MA, Bollinger) + subplots (RSI, MACD).
 - Watchlist dashboard (last price, % change, indicator states, freshness badge
   "As of <date>, source yfinance").
 - No gaps for non-trading days (rangebreaks), colour-blind-safe palette, consistent colours
   per indicator.
+
+**Already agreed (rules that the charts must respect):**
+- The date range of a chart only filters what is shown. Values come from the full history, so a
+  chart is filled from its first day; blanks appear only when a ticker has too little history
+  (decisions 39 and 40).
+- Standard indicators are read from `data/marts/`. Custom settings, and values that depend on the
+  chart's first date (e.g. performance since the start), are calculated when the chart is
+  generated and never stored (decision 40).
+- No Python runs once an HTML report is open: zoom and dates are free, a new setting needs a new
+  report, or the future app (`EVOLUTIONS.md` E4).
+- Candles use the same price basis as their overlays (decision 29).
+- Ichimoku: the cloud is shifted 26 days ahead only when drawing. The lagging line is not stored:
+  it is the close, drawn further back (decision 31).
+- Swings, support and resistance are used only from their confirmation date (decision 37).
+- OBV and Accumulation/Distribution: show the direction, never compare levels across tickers
+  (decision 36).
+- RSI, Stochastic, CCI and %B count as one signal in any score (decisions 43 and 44).
+- Names, units, settings and price basis can be read from `dim_indicator` (decision 41).
+
+**To decide in phase 4 (proposals and questions, NOT agreed):**
+1. **Price scale (first topic).** Structure levels use split-adjusted prices, the overlays use
+   dividend-adjusted ones, so over a long history they do not line up. AI proposal: one price scale
+   per chart, converting the other group only for display, stored values unchanged. Open: which scale.
+2. **Future trading days** for the part of the Ichimoku cloud ahead of today: `dim_date` stops at
+   the last session.
+3. **Reference lines** such as RSI 70/30: they are interpretations, not stored. Draw them or not,
+   and at which levels.
+4. **Extreme values:** CCI has no fixed limits (seen: -667 to 667) and historical volatility reached
+   1,161% (NVR). The scale of the panel must not flatten the rest.
+5. **Unreliable periods:** how to mark or hide early history (decision 32, `EVOLUTIONS.md` E3), the
+   four false price drops (section 8) and the volume before some spin-offs (decision 38).
+6. **Support and resistance** are the most recent levels, not the nearest, and may already be broken
+   (decision 53): the chart should make that clear.
+7. **"Indicator states"** in the dashboard: which states and rules. No labels are stored today
+   (decision 42).
 
 ---
 
