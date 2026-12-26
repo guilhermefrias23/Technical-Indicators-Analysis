@@ -21,6 +21,10 @@ two_dividends = pd.DataFrame({
     "ex_date": pd.to_datetime(["2026-11-01", "2026-11-03"]), "amount": [0.5, 0.25],
     "percent_of_previous_close": [None, 0.249692],
 })
+one_known_issue = pd.DataFrame({
+    "ticker": ["AAA"], "issue_type": ["unreliable_period"], "start_date": [pd.NaT],
+    "end_date": pd.to_datetime(["2026-11-02"]), "note": ["Made-up note."],
+})
 
 
 def made_up_company(ticker: str = "AAA", name: str = "Made-up Inc.") -> ChartData:
@@ -41,7 +45,7 @@ def test_values_keep_six_digits_and_blanks_become_null():
 
 
 def test_company_json_can_be_read_back():
-    company = json.loads(company_as_json(made_up_company()))
+    company = json.loads(company_as_json(made_up_company(), one_known_issue))
     assert company == {
         "ticker": "AAA", "name": "Made-up Inc.", "dates": ["2026-11-02", "2026-11-03"],
         "columns": {"close": [100.123, 0.000123457], "sma_50": [None, 99.5], "volume": [123457000, 0]},
@@ -52,6 +56,7 @@ def test_company_json_can_be_read_back():
             "high": {"prices": [101.5], "days": [0], "confirmation_days": [1]},
             "low": {"prices": [], "days": [], "confirmation_days": []},
         },
+        "known_issues": [{"type": "unreliable_period", "first_day": 0, "last_day": 0, "note": "Made-up note."}],
     }
 
 
@@ -59,37 +64,38 @@ def test_stops_when_a_dividend_is_later_than_the_last_price():
     company = made_up_company()
     company = replace(company, daily=company.daily.iloc[:1])
     with pytest.raises(ValueError, match="later than the last day"):
-        company_as_json(company)
+        company_as_json(company, one_known_issue)
 
 
 def test_stops_when_the_cloud_has_other_days_than_the_prices():
     company = made_up_company()
     company = replace(company, ichimoku_cloud=company.ichimoku_cloud.iloc[1:])
     with pytest.raises(ValueError, match="do not have the same days"):
-        company_as_json(company)
+        company_as_json(company, one_known_issue)
 
 
 def test_stops_when_a_swing_is_on_a_day_without_prices():
     company = made_up_company()
     company = replace(company, swing_points=one_swing_high.assign(peak_date=pd.Timestamp("2026-10-30")))
     with pytest.raises(ValueError, match="swing point is on a day without prices"):
-        company_as_json(company)
+        company_as_json(company, one_known_issue)
 
 
 def test_a_name_cannot_end_the_script_element():
-    text = company_as_json(made_up_company(name="Odd </script> name"))
+    text = company_as_json(made_up_company(name="Odd </script> name"), one_known_issue)
     assert "</" not in text and json.loads(text)["name"] == "Odd </script> name"
 
 
 def test_page_holds_every_company_and_loads_nothing_from_the_internet():
-    settings = load_project_settings()["visualisation"]
-    page = fill_page_template([made_up_company("AAA"), made_up_company("BBB")], settings)
+    settings = load_project_settings()
+    page = fill_page_template([made_up_company("AAA"), made_up_company("BBB")], one_known_issue, settings)
     assert not re.search(r"__[A-Z]+_[A-Z]+__\s*</script>", page)
     assert 'id="company-AAA"' in page and 'id="company-BBB"' in page
     assert not re.search(r"<(script|link|img)[^>]*\b(src|href)=", page[: page.index("<script>")])
     embedded_settings = json.loads(re.search(r'id="page-settings">(.*?)</script>', page, re.S).group(1))
     assert [company["ticker"] for company in embedded_settings["companies"]] == ["AAA", "BBB"]
-    assert embedded_settings["years_shown_at_opening"] == settings["years_shown_at_opening"]
+    assert embedded_settings["data_source_name"] == "yfinance"
+    assert embedded_settings["years_shown_at_opening"] == settings["visualisation"]["years_shown_at_opening"]
 
 
 def test_stops_when_the_template_lost_a_placeholder(monkeypatch, tmp_path):
@@ -97,4 +103,4 @@ def test_stops_when_the_template_lost_a_placeholder(monkeypatch, tmp_path):
     broken_template.write_text("<html></html>", encoding="utf-8")
     monkeypatch.setattr("src.viz.build_chart_page.page_template_path", broken_template)
     with pytest.raises(ValueError, match="must appear exactly once"):
-        fill_page_template([made_up_company()], load_project_settings()["visualisation"])
+        fill_page_template([made_up_company()], one_known_issue, load_project_settings())

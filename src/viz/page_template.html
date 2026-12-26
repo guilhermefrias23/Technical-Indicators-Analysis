@@ -10,6 +10,14 @@
   html { overflow-y: scroll; }
   body { margin: 0; padding: 16px 20px; background: #ffffff; color: var(--ink);
          font: 14px/1.4 system-ui, "Segoe UI", Arial, sans-serif; }
+  /* The header describes the last day with prices, whatever the dates on screen. */
+  #header { display: flex; flex-wrap: wrap; gap: 2px 20px; align-items: baseline; margin-bottom: 14px; font-variant-numeric: tabular-nums; }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; }
+  #header .last-close { font-size: 22px; font-weight: 600; }
+  #header .data-date { flex-basis: 100%; }
+  h2 { margin: 24px 0 4px; font-size: 14px; }
+  #notes { max-width: 900px; }
+  #notes ul { margin: 0; padding-left: 18px; }
   #controls, #layers { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
   #controls > div, #layers > div { display: flex; gap: 4px; align-items: center; }
   #layers { margin-top: 10px; }
@@ -36,7 +44,7 @@
   /* The labels of each panel sit directly above it: name, then colour, name and value of each line. */
   .panel-labels { display: flex; flex-wrap: wrap; gap: 0 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
   #labels-price { padding: 8px 0 4px 64px; border-top: 1px solid var(--hairline); }
-  #labels-dividends, #labels-lines, #labels-ichimoku, #labels-levels { padding: 0 0 4px 64px; }
+  #labels-dividends, #labels-lines, #labels-ichimoku, #labels-levels, #labels-issues { padding: 0 0 4px 64px; }
   #chart-area { position: relative; }
   /* The box next to the mouse. It never reacts to the mouse itself. */
   #value-box { position: fixed; z-index: 5; padding: 6px 10px; pointer-events: none; background: rgba(255, 255, 255, 0.95);
@@ -49,6 +57,7 @@
   .colour-key.filled { width: 9px; height: 11px; }
   .colour-key.dashed { background: none !important; height: 0; border-top: 2px dashed; }
   .colour-key.dots { width: 5px; height: 5px; border-radius: 50%; }
+  .colour-key.upright { width: 2px; height: 13px; margin-left: 6px; }
   .colour-key.dotted { width: 0; height: 13px; border-left: 2px dotted; margin-left: 6px; }
   .panel-labels[hidden] { display: none !important; }
   /* The height is set by the script: it depends on the panels shown. */
@@ -56,6 +65,7 @@
 </style>
 </head>
 <body>
+<div id="header"></div>
 <div id="controls">
   <div><label for="ticker-selector">Company</label> <select id="ticker-selector"></select></div>
   <div id="time-frame-buttons" role="group" aria-label="Time frame"></div>
@@ -71,6 +81,7 @@
 <div id="layers"></div>
 <div id="performance"></div>
 <div id="labels-price" class="panel-labels"></div>
+<div id="labels-issues" class="panel-labels"></div>
 <div id="labels-lines" class="panel-labels"></div>
 <div id="labels-ichimoku" class="panel-labels"></div>
 <div id="labels-levels" class="panel-labels"></div>
@@ -96,6 +107,16 @@
 </div>
 <div id="value-box" aria-hidden="true" hidden></div>
 <div class="secondary">Drag across the chart to zoom in on dates. Double-click to return to the opening view.</div>
+<div id="notes" class="secondary">
+  <h2>About this page</h2>
+  <ul>
+    <li>Analysis only, not investment advice. Indicators describe past prices; they do not predict.</li>
+    <li>These companies were chosen by hand and do not represent the market.</li>
+    <li>Turn indicators on in the menus above the chart. Each menu explains what its indicators show.</li>
+    <li>Prices are adjusted for splits, so old prices are in today's shares. Only the total return includes dividends.</li>
+    <li>Known data problems are marked on the chart. No mark means no known problem, not verified clean.</li>
+  </ul>
+</div>
 
 <script>__PLOTLY_LIBRARY__</script>
 <script type="application/json" id="page-settings">__PAGE_SETTINGS__</script>

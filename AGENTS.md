@@ -224,6 +224,8 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 87 | **How the Size of moves group is drawn** (third group of decision 81 to be completed). (a) Bollinger Bands: two violet lines (the colour of the 20-day average, their middle) and a very light fill. (b) Keltner Channels: two dashed pink lines and a very light fill. (c) The middle lines are not drawn: they are SMA 20 and EMA 20, in "Short averages". (d) ATR (% of the price), historical volatility (21 days violet, 252 days purple) and Bollinger width have their own panels, all starting at zero. (e) On the logarithmic scale, a band at or below zero is left as a gap (decision 60e); none of the 8 published companies has one. (f) The menu says that historical volatility is a yearly pace of the daily swings, not the price change (owner request); the value stays yearly | Drawing the middle lines again; blue-green for Keltner (too close to the violet) | Checked on all 8 companies: values equal to the stored tables, nothing cut, every new panel reacts to the mouse |
 | 88 | **How the Volume group is drawn** (fourth group of decision 81 to be completed). (a) MFI: fixed 0 to 100, lines at 20, 50 and 80, with the blue and orange background of the RSI (extends decision 84). (b) Chaikin: fits the visible values, always includes zero, with a line there. (c) OBV and Accumulation/Distribution: each fits its visible values, without zero; the title says "only the direction matters" (decision 36). (d) Each one has its own panel | Forcing zero into OBV and A/D (flattens the line, and their level means nothing) | Checked on all 8 companies: values equal to the stored tables, nothing cut, every new panel reacts to the mouse. FERG before March 2021 jumps between extremes because of its unreliable volume: to be marked in step 4 (decision 69) |
 | 89 | **How the Key levels group is drawn** (last group of decision 81; step 3 of decision 73 is complete). (a) 52-week high and low: two grey-blue lines on the price; the distance of the close to each is a number in the label and in the value box. (b) Support and resistance follow decision 70: black lines from the day of the swing to the last day on screen, dashed if the price closed on the other side since the level was confirmed. The label gives the date of the **first** such close ("broken on"). (c) The stored value of the last day on screen decides the level; the swing points in the page only add the dates. (d) Their own label row always describes the last day on screen, not the day under the mouse. (e) The price axis always includes the levels (decision 67), even far ones | "Broken since" (the price is back on the right side, so it would mislead); hiding far levels | Checked on all 8 companies: values and 3,053 swing points equal to the stored tables; level, dates and broken state right on 28,472 days |
+| 90 | **Known data problems are marked (build step 4, implements decision 69).** (a) `config/known_data_issues.csv` has 14 rows: 5 unreliable periods (FERG, HUBB, AIG, AMCR, SW), 4 false price drops (JCI, EXPE, TMUS, VTR), 4 wrong volumes before a spin-off (DD, WDC, FDX, HON), and FERG's very low volume from 2021-03-08 to 2022-02-28 (owner choice). (b) Three types: `unreliable_period` (grey area on every panel), `false_price_drop` (vertical line on every panel, named on the price panel), `unreliable_volume` (grey area on volume, MFI, Chaikin, OBV and Accumulation/Distribution only). (c) An empty `start_date` means since the first price; both date formats are accepted (decision 25). (d) The page build stops, with the line number, if a ticker, type, date or note is wrong. (e) The marks are always visible, also in the clean view; the note is above the chart and the value box names the problem. (f) A warning next to the returns appears when the dates include an unreliable period, or start before a false drop. (g) The page says that no mark means no known problem, not verified clean | A layer that can be turned off (a warning is easily missed); marking AAPL's 28 days with high = low before November 1985 | Checked with a test page of all 13 companies in the list (not in the project), and on the published page: only FERG has marks. **Known limit:** indicators just after an unreliable period still use its prices (the SMA 200 for 200 days) |
+| 91 | **Header and notes (build step 5, implements decision 71).** (a) First row of the page: company name, ticker, last close in USD, and the change since the previous session (amount and %, no colour). Below it: "As of <date> (closing prices), source: yfinance. Analysis only, not investment advice." (b) The header always describes the last day with prices, whatever the dates on screen; total and price return stay in their own row, for the dates on screen. (c) If the last day is an ex-dividend date, the header gives the dividend that lowered the price. (d) "About this page", below the chart, has five notes: not investment advice, companies chosen by hand, where the indicators are, how prices are adjusted, and what a missing mark means | Green and red for the change (decision 74) | Final check on all 8 companies: every kind of value equal to the stored tables, nothing cut in 440 views, nothing loaded from the internet |
 
 ---
 
@@ -255,7 +257,8 @@ Technical Indicators/
 ├── config/
 │   ├── universe.csv           # the editable ticker list
 │   ├── settings.yaml          # project settings (values only; read via src/common/settings.py)
-│   └── quality_rules.yaml     # data-quality checks, agreed (step 2.2)
+│   ├── quality_rules.yaml     # data-quality checks, agreed (step 2.2)
+│   └── known_data_issues.csv  # known data problems marked on the charts, edited by the owner (decision 90)
 ├── src/
 │   ├── common/                # shared helpers: paths, settings, snapshots, universe,
 │   │                          #   trading_calendar, files, table_files, run_logging, markdown_tables
@@ -266,7 +269,8 @@ Technical Indicators/
 │   │                          #   averages.py (EMA, Wilder), trend.py, momentum.py, volatility.py,
 │   │                          #   volume.py, structure.py (swings, 52-week high/low, support/resistance)
 │   └── viz/                   # charts -> reports/. chart_data.py (values on the scale of the chart),
-│                              #   build_chart_page.py, page_template.html, page_script.js (the page)
+│                              #   build_chart_page.py, page_template.html, page_script.js (the page),
+│                              #   known_data_issues.py (reads the owner's list of data problems)
 ├── data/                      # contents git-ignored, folder structure kept (.gitkeep)
 │   ├── raw/                   # immutable downloads
 │   ├── quarantine/            # rows that failed quality checks, with reason
@@ -390,8 +394,8 @@ kept, renamed the same way.
 
 ## 9. Planned scope beyond ingest (from the original project brief; to be discussed step by step)
 
-The data-quality checks and the indicators are done. The visualisation is not decided in detail:
-treat it as direction, discuss theory first.
+The data-quality checks, the indicators and the chart page are done (decisions 56 to 91). Anything beyond
+them is only direction: discuss theory first.
 
 ### Target model (star schema, DuckDB over Parquet, no database server)
 - `dim_instrument` (from universe.csv: symbol, name, sector, subsector, active, added_on)
@@ -457,7 +461,7 @@ Rules in `config/quality_rules.yaml` (decisions 17 to 20).
 3. **Scheduling on Windows 11** (deferred; manual runs for now).
 4. **House-cleaning process** for old snapshots and logs (separate, later).
 5. ~~Moving settings and shared helpers~~: DONE in step 2.5 (decision 23).
-6. ~~`README.md`~~: updated when the indicators phase was closed.
+6. ~~`README.md`~~: updated when the indicators phase and the chart page were finished.
 7. ~~TECH and AES collapsed to 1 row each in snapshot `20261210`~~: delisted. Owner set both
    to `active = FALSE`; stale-ticker check added to ingest (decision 24); snapshot
    `20261210` re-extracted with 501 tickers.
@@ -473,12 +477,12 @@ The details of each phase (steps, run results, checks, corrections) are in CONTE
 | 1. Raw extraction | DONE (29 Nov 2026) | CONTEXT.md section 1 |
 | 2. Quality and curated data | DONE (10 Dec 2026) | CONTEXT.md section 2 |
 | 3. Indicators (curated to marts) | DONE (25 Dec 2026), all seven steps of decision 47 | CONTEXT.md section 3 |
-| 4. Visualisation (marts to `reports/`) | Theory agreed (decisions 56 to 74). Build steps 1 to 3 of 5 done (26 Dec 2026, decisions 75 to 89) | |
+| 4. Visualisation (marts to `reports/`) | Theory agreed (decisions 56 to 74). All five build steps done (26 Dec 2026, decisions 75 to 91). CONTEXT.md not updated yet | |
 
 **Current state of the marts:** built from snapshot `20261225` (last session 2026-12-24); 48
 indicator columns for 501 tickers, 4,393,202 rows per daily table, 274,992 swing points, 1.87 GB.
-163 pytest tests pass.
+174 pytest tests pass.
 
-**Next:** phase 4, step 4 of decision 73. Dividends (decision 79) and support and resistance (decision 89)
-are already done, so what is left is marking the known data problems (decision 69), after the owner's "go".
-Still to confirm: point (e) of decision 75.
+**Next:** the owner reviews the page and says when phase 4 is closed; CONTEXT.md is updated then, when the
+owner asks. Still to confirm: point (e) of decision 75. To read before sharing the page: Yahoo's terms on
+redistribution (decision 62).

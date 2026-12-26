@@ -22,6 +22,7 @@ config_folder = project_root_folder / "config"
 universe_csv_file_path = config_folder / "universe.csv"
 settings_file_path = config_folder / "settings.yaml"
 quality_rules_file_path = config_folder / "quality_rules.yaml"
+known_data_issues_csv_path = config_folder / "known_data_issues.csv"
 
 # Data layers (AGENTS.md section 6).
 data_folder = project_root_folder / "data"

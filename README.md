@@ -14,7 +14,7 @@ standalone Plotly HTML files.
 | 1. Raw extraction (ingest) | **Done**, verified on two real runs (29 Nov 2026: 503 tickers, 0 failed) |
 | 2. Transform (raw to quarantine / curated) | **Done**, verified on real data (10 Dec 2026) |
 | 3. Technical indicators (curated to marts) | **Done**, verified on two snapshots (25 Dec 2026): 48 indicator columns for 501 tickers |
-| 4. Visualisation (marts to `reports/`) | Planned |
+| 4. Visualisation (marts to `reports/`) | **Done** (26 Dec 2026): one interactive page with eight companies |
 
 ## How it works
 
@@ -23,7 +23,8 @@ config/universe.csv -> ingest -> data/raw -> transform -> data/curated (+ data/q
                     -> indicators -> data/marts -> viz -> reports/
 ```
 
-Each step reads only the output of the step before it, so any step can be re-run alone.
+Each step reads only the output of the step before it, so any step can be re-run alone. One
+exception: the charts also read `data/curated/`, for prices, volume and dividends.
 
 - **Source:** yfinance only (no API keys needed). All network calls run locally.
 - **Universe:** `config/universe.csv` (503 S&P 500 tickers, 501 active, Yahoo format such as `BRK-B`).
@@ -32,6 +33,23 @@ Each step reads only the output of the step before it, so any step can be re-run
 - **Processing:** daily batch, run manually for now (no real-time or intraday data).
 - **Full snapshot every run:** the complete daily history (`period="max"`) of every active
   ticker is downloaded each run, because adjusted prices change retroactively.
+
+## The chart page
+
+[reports/technical_indicators.html](reports/technical_indicators.html) is one file (about 27 MB). Download
+it and open it in a browser: it needs no internet connection, no Python and no data files.
+
+- **Companies:** Meta, Apple, Amazon, Netflix, Nvidia, Alphabet, Tesla and Ferguson, each with its full
+  history. They were chosen by hand and do not represent the market.
+- **Opens clean:** price and volume over the last 10 years. Dividends and all the indicators are turned
+  on with buttons and menus, and each menu explains what its indicators show.
+- **Follows the dates on screen:** the axes refit, and total return and price return are recalculated.
+  Indicator values never change with the zoom.
+- **Point at any day** to see its values.
+- **Known data problems are marked**, from a list edited by hand (`config/known_data_issues.csv`).
+  Ferguson is on the page to show it: its data is unreliable before March 2021.
+
+The companies, colours and levels are set in `config/settings.yaml` (section `visualisation`).
 
 ## Data layers
 
@@ -74,8 +92,9 @@ Run the pipeline, in this order:
 .venv/Scripts/python.exe -m src.ingest.extract_full_snapshot
 .venv/Scripts/python.exe -m src.transform.build_curated
 .venv/Scripts/python.exe -m src.indicators.build_marts
+.venv/Scripts/python.exe -m src.viz.build_chart_page
 ```
-They take about 22 minutes, 2 minutes and 1 minute.
+They take about 22 minutes, 2 minutes, 1 minute and a few seconds.
 
 Run the tests:
 ```powershell
@@ -100,17 +119,18 @@ Technical Indicators/
 ├── config/
 │   ├── universe.csv     # editable ticker list
 │   ├── settings.yaml    # every setting, indicator lengths included
-│   └── quality_rules.yaml  # data-quality checks
+│   ├── quality_rules.yaml  # data-quality checks
+│   └── known_data_issues.csv  # known data problems marked on the charts
 ├── src/
 │   ├── common/          # shared helpers
 │   ├── ingest/          # extract_full_snapshot.py
 │   ├── quality/         # the data-quality checks, and read-only profiling scripts
 │   ├── transform/       # build_curated.py: raw -> curated + quarantine
 │   ├── indicators/      # build_marts.py: curated -> marts, one module per indicator group
-│   └── viz/             # charts -> reports/ (planned)
+│   └── viz/             # build_chart_page.py: marts + curated -> reports/
 ├── data/                # git-ignored contents (see Data layers)
 ├── tests/
-└── reports/             # HTML charts and dashboards
+└── reports/             # the chart page (HTML)
 ```
 
 ## Indicators
@@ -133,8 +153,8 @@ project's own code calculates the rest.
 
 ## Planned next
 
-Plotly HTML charts with candlesticks, volume, overlays and indicator subplots, plus a watchlist
-dashboard. Not yet decided in detail.
+Nothing is decided yet. Ideas are kept in [EVOLUTIONS.md](EVOLUTIONS.md), for example a watchlist
+dashboard and an app that reads the data directly.
 
 ## Documentation
 

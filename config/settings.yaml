@@ -157,6 +157,8 @@ visualisation:
     ichimoku_span_b: "#b59c74"
     volume: "#b4b4b4"
     average_volume_20: "#4a4a4a"
+    # Known data problems, listed in config/known_data_issues.csv (decision 69).
+    data_problem: "#5f5f5f"
     dividend: "#3f8f1f"           # dotted vertical lines (decision 79)
     rsi_14: "#191919"
     stochastic_k: "#191919"

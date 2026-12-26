@@ -9,6 +9,8 @@ WHAT THIS SCRIPT DOES
     Bollinger Bands and their width, Keltner Channels, ATR, historical volatility, MFI, Chaikin, OBV,
     Accumulation/Distribution, 52-week high and low, support and resistance (decision 70), and
     dividends as dotted vertical lines (decision 79). Which menu each one is in: decision 81.
+  - Shows a header with the last close, its change and the date of the data (decision 71).
+  - Always marks the known data problems, with a note, and warns next to the returns (decision 69).
   - On every change of dates: redraws only the days on screen, fits the vertical axes to them
     (decisions 59 and 67) and recalculates total return and price return between the first and the
     last visible day.
@@ -208,6 +210,12 @@ const oscillators = [
     lines: [{ column: "mfi_14", name: "MFI 14", colour: colours.money_flow_index, decimals: 1 }],
   },
 ];
+// Known data problems (decision 69). An unreliable volume is marked on these panels only.
+const panelsThatUseVolume = ["volume", "mfi", "chaikin", "obv", "accumulation_distribution"];
+const shortNamesOfIssues = {
+  unreliable_period: "unreliable data", false_price_drop: "false price drop", unreliable_volume: "unreliable volume",
+};
+const opacityOfIssueShading = 0.16;
 // Between two panels: the dates of the upper one and the labels of the lower one.
 const spaceBetweenPanels = 68;
 const smallestPriceHeight = 366;
@@ -258,6 +266,14 @@ function dividendsOnScreen() {
   return days
     .map((day, position) => ({ day, amount: amounts[position], percent: percents[position] }))
     .filter(({ day }) => day >= view.firstDay && day <= view.lastDay);
+}
+
+function issuesOnScreen() {
+  return view.company.known_issues.filter((issue) => issue.first_day <= view.lastDay && issue.last_day >= view.firstDay);
+}
+
+function issueIsOnPanel(issue, panelName) {
+  return issue.type !== "unreliable_volume" || panelsThatUseVolume.includes(panelName);
 }
 
 function priceLinesShown() {
@@ -451,6 +467,8 @@ function drawChart() {
   });
   // Invisible: a panel reacts to the mouse only if it has at least one line that is not skipped.
   const lineForTheMouse = (columnName, verticalAxis) => line(columnName, verticalAxis, "rgba(0,0,0,0)", 1);
+  // The same, at a fixed height, so a panel also reacts where its indicator has no value at all.
+  const flatLineForTheMouse = (height, verticalAxis) => ({ ...lineForTheMouse("close", verticalAxis), y: days.map(() => height) });
   const dots = (columnName, verticalAxis, colour) => ({
     type: "scatter", mode: "markers", x: days, y: visible(columnName), yaxis: verticalAxis,
     marker: { color: colour, size: candlesFit ? 4 : 2 }, hoverinfo: "none",
@@ -564,12 +582,17 @@ function drawChart() {
         gradientBand(axis, levels[1], top, colours.candle_down),
         gradientBand(axis, levels[0], bottom, colours.candle_up),
         ...lines.map(({ column, colour }) => line(column, axis, colour, 1.5)),
+        flatLineForTheMouse(bottom, axis),
       ];
     }),
-    ...linePanelsShown().flatMap(({ axis, lines }) => lines.map(({ column, colour }) => line(column, axis, colour, 1.5))),
+    ...linePanelsShown().flatMap(({ axis, lines, range }) => [
+      ...lines.map(({ column, colour }) => line(column, axis, colour, 1.5)),
+      // The running totals have a value on every day, and zero is not on their scale.
+      ...(range === "visibleValues" ? [] : [flatLineForTheMouse(0, axis)]),
+    ]),
     ...(macdIsShown ? [
       ...areasBetween(macdDifference, macdDifference.map(() => 0), "y4"),
-      lineForTheMouse("macd_histogram_12_26_9_percent", "y4"),
+      flatLineForTheMouse(0, "y4"), flatLineForTheMouse(0, "y5"),
       ...areasBetween(macdLine, macdSignal, "y5"),
       line("macd_line_12_26_9_percent", "y5", colours.macd_line, 1.5),
       line("macd_signal_12_26_9_percent", "y5", colours.macd_signal, 1.5),
@@ -578,6 +601,7 @@ function drawChart() {
       line("plus_di_14", "y6", colours.candle_up, 1),
       line("minus_di_14", "y6", colours.candle_down, 1),
       line("adx_14", "y6", colours.average_directional_index, 1.75),
+      flatLineForTheMouse(0, "y6"),
     ] : []),
   ];
 
@@ -630,6 +654,22 @@ function drawChart() {
       showarrow: false, font: { size: 12, color: "#191919" }, bgcolor: "rgba(255,255,255,0.8)",
     }));
 
+  // Known data problems: a grey area over the days, or a line on the day of a false price drop.
+  const issues = issuesOnScreen();
+  const issueMarks = issues.flatMap((issue) => shownPanels.filter(({ name }) => issueIsOnPanel(issue, name)).map(({ axis }) => {
+    const place = { xref: "x", yref: axis + " domain", y0: 0, y1: 1, layer: "below" };
+    return issue.type === "false_price_drop"
+      ? { ...place, type: "line", x0: issue.first_day, x1: issue.first_day, line: { color: colours.data_problem, width: 2 } }
+      : {
+          ...place, type: "rect", x0: Math.max(issue.first_day, firstDay) - 0.5, x1: Math.min(issue.last_day, lastDay) + 0.5,
+          fillcolor: withOpacity(colours.data_problem, opacityOfIssueShading), line: { width: 0 },
+        };
+  }));
+  const namesOfFalseDrops = issues.filter(({ type }) => type === "false_price_drop").map(({ first_day: day }) => ({
+    text: "False price drop", x: day, xref: "x", xanchor: day > (firstDay + lastDay) / 2 ? "right" : "left", y: 0, yref: "y domain",
+    yanchor: "bottom", showarrow: false, font: { size: 12, color: "#191919" }, bgcolor: "rgba(255,255,255,0.8)",
+  }));
+
   Plotly.react(chartElement, traces, {
     width: chartElement.clientWidth, height: chartHeight,
     margin: { l: chartMargins.left, r: chartMargins.right, t: chartMargins.top, b: chartMargins.bottom },
@@ -666,8 +706,9 @@ function drawChart() {
     ...(adxIsShown ? {
       yaxis6: verticalAxis(positions.adx, [0, 100], { tickvals: [0, ...adxLevels, 50, 75], showgrid: false }),
     } : {}),
-    annotations: [...datesUnderPanels, ...amountsOfLargeDividends],
+    annotations: [...datesUnderPanels, ...amountsOfLargeDividends, ...namesOfFalseDrops],
     shapes: [
+      ...issueMarks,
       ...dividendLines,
       ...oscillatorsShown().flatMap(({ axis, levels, middleLine }) => [
         ...middleLine.map((level) => referenceLine(axis, level, false)),
@@ -683,9 +724,32 @@ function drawChart() {
   placeLabelsAbovePanels(positions, chartHeight);
   showValuesOfDay(lastDay);
   showDividendNear(null);
+  showIssues();
   showLevels();
   hideValueBox();
   showStateOfButtons();
+}
+
+function showHeader() {
+  // The company and its last day with prices. It does not depend on the dates on screen.
+  const { ticker, name, dates, columns, dividends } = view.company;
+  const lastDay = dates.length - 1;
+  const close = columns.close[lastDay], previousClose = columns.close[lastDay - 1];
+  const element = document.getElementById("header");
+  element.replaceChildren();
+  addText(element, "h1", name + " (" + ticker + ")");
+  addText(element, "span", readablePrice(close) + " USD", "last-close");
+  const change = close - previousClose;
+  const item = addText(element, "span", "");
+  addText(item, "span", (change > 0 ? "+" : "") + readableNumber(change, close < 1 ? 4 : 2)
+    + " (" + (change > 0 ? "+" : "") + readableNumber(100 * (close / previousClose - 1), 2) + "%)");
+  addText(item, "span", "since the previous session, " + readableDate(dates[lastDay - 1]), "secondary");
+  const dividend = dividends.days.indexOf(lastDay);
+  if (dividend >= 0) {
+    addText(element, "span", "Ex-dividend day: the price is lowered by a dividend of " + readablePrice(dividends.amounts[dividend]) + ".", "secondary");
+  }
+  addText(element, "span", "As of " + readableDate(dates[lastDay]) + " (closing prices), source: " + settings.data_source_name
+    + ". Analysis only, not investment advice.", "secondary data-date");
 }
 
 function showPerformance() {
@@ -698,6 +762,10 @@ function showPerformance() {
   addText(element, "strong", readablePercentage(percentageChange(company.columns.adjusted_close, firstDay, lastDay))).id = "total-return";
   addText(element, "span", "Price return");
   addText(element, "strong", readablePercentage(percentageChange(company.columns.close, firstDay, lastDay))).id = "price-return";
+  // A false drop changes the return only if the dates on screen start before it.
+  const returnsMayBeWrong = issuesOnScreen().some(({ type, first_day: day }) =>
+    type === "unreliable_period" || (type === "false_price_drop" && day > firstDay));
+  if (returnsMayBeWrong) addText(element, "strong", "These returns may be wrong: the dates include a known data problem.").id = "returns-warning";
 }
 
 function showValuesOfDay(day) {
@@ -807,8 +875,33 @@ function showValueBox(day, panelName) {
     addText(nameElement, "span", name, "secondary");
     addText(row, "span", text);
   }
+  for (const issue of view.company.known_issues) {
+    if (day < issue.first_day || day > issue.last_day || !issueIsOnPanel(issue, panelName)) continue;
+    addText(addText(element, "div", "", "issue"), "strong", "Known problem: " + shortNamesOfIssues[issue.type]);
+  }
   element.hidden = false;
   view.boxHasValues = true;
+}
+
+function showIssues() {
+  // The notes about the known data problems of the dates on screen.
+  const element = document.getElementById("labels-issues");
+  const { dates } = view.company;
+  const issues = issuesOnScreen();
+  element.hidden = issues.length === 0;
+  element.replaceChildren();
+  if (issues.length === 0) return;
+  addText(element, "strong", issues.length === 1 ? "Known data problem" : "Known data problems");
+  for (const { type, first_day: firstDay, last_day: lastDay, note } of issues) {
+    const item = addText(element, "span", "");
+    const isOneDay = type === "false_price_drop";
+    addColourKey(item, isOneDay ? colours.data_problem : withOpacity(colours.data_problem, 2 * opacityOfIssueShading), isOneDay ? "upright" : "filled");
+    const period = isOneDay ? readableDate(dates[firstDay])
+      : firstDay === 0 ? "Until " + readableDate(dates[lastDay])
+      : readableDate(dates[firstDay]) + " to " + readableDate(dates[lastDay]);
+    addText(item, "span", period + (type === "unreliable_volume" ? " (volume panels)" : "") + ":");
+    addText(item, "span", note, "secondary");
+  }
 }
 
 function showLevels() {
@@ -939,6 +1032,7 @@ function moveInTime(direction) {
 function selectCompany(ticker) {
   // A new company always starts on the opening time frame (decision 62).
   view.company = readCompany(ticker);
+  showHeader();
   showLastYears(settings.years_shown_at_opening);
 }
 
