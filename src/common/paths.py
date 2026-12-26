@@ -32,6 +32,9 @@ marts_folder = data_folder / "marts"
 logs_folder = data_folder / "meta" / "logs"
 profiling_reports_folder = data_folder / "meta" / "profiling"
 
+# Charts for people to open (committed to GitHub).
+reports_folder = project_root_folder / "reports"
+
 # Manifest file names, inside data/curated/ and data/marts/.
 curated_manifest_file_name = "_curated_manifest.json"
 marts_manifest_file_name = "_marts_manifest.json"

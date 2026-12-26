@@ -108,3 +108,76 @@ indicators:
   maximum_deviation_of_adjustment_factor: 0.00001
   # An indicator with memory is blank until its starting value weighs less than this (decision 39).
   maximum_weight_of_starting_value: 0.01
+
+# Charts (src/viz/). For drawing only: nothing here changes a stored value.
+visualisation:
+  # The page, inside reports/.
+  page_file_name: technical_indicators.html
+  # The companies in the published page, in the order of the selector (decisions 61, 62 and 69).
+  published_tickers: [AAPL, META, AMZN, NFLX, NVDA, GOOGL, TSLA, FERG]
+  # The company shown when the page opens. Must be one of the published tickers.
+  opening_ticker: AAPL
+  # Calendar years shown when the page opens, counted back from the last date (decisions 58 and 60).
+  years_shown_at_opening: 10
+  # Quick buttons, in calendar years. "All" is always added at the end (decision 60).
+  time_frame_buttons_in_years: [1, 5, 10]
+  # The price is drawn as candles when each day has at least this width, otherwise as a line of
+  # the close (decision 64). Below about 3 pixels, a candle can no longer be read.
+  minimum_pixels_per_candle: 3
+  # A dividend's amount is written on the chart from this % of the previous close (decision 72).
+  dividend_label_from_percent_of_price: 5
+  # Usual levels drawn as faint lines (decision 66). Conventions, not signals.
+  usual_levels:
+    relative_strength_index: [30, 70]
+    stochastic: [20, 80]
+    commodity_channel_index: [-100, 100]
+    money_flow_index: [20, 80]
+    average_directional_index: [25]
+  # The background of RSI, Stochastic, CCI and %B goes from transparent at the level (70 or 30 for
+  # the RSI) to this opacity at the edge of the panel. 1 would be the full colour (decisions 76, 84).
+  strongest_opacity_of_background: 0.82
+  # One fixed colour per line (decision 74). Lines that share a panel were checked with a tool that
+  # simulates colour blindness: check again when a colour changes.
+  colours:
+    # Blue and orange also colour the RSI background and the MACD areas (decision 76).
+    candle_up: "#257de0"          # blue: the day closed at or above its open
+    candle_down: "#eb6834"        # orange: the day closed below its open
+    close: "#191919"
+    # The colour of an average tells its length; exponential averages (EMA) are dashed.
+    average_20: "#6a5acd"
+    average_50: "#00a383"
+    average_200: "#9c2f7f"
+    parabolic_sar: "#a66a00"
+    average_directional_index: "#191919"
+    ichimoku_conversion: "#0b7fa5"
+    ichimoku_base: "#c02f5d"
+    ichimoku_lagging_line: "#7a7a7a"
+    # The cloud: two neutral colours, telling which edge is on top (decision 68).
+    ichimoku_span_a: "#8496a8"
+    ichimoku_span_b: "#b59c74"
+    volume: "#b4b4b4"
+    average_volume_20: "#4a4a4a"
+    dividend: "#3f8f1f"           # dotted vertical lines (decision 79)
+    rsi_14: "#191919"
+    stochastic_k: "#191919"
+    stochastic_d: "#7a7a7a"
+    commodity_channel_index: "#191919"
+    bollinger_percent_b: "#191919"
+    # Rate of change: short, medium and long, in the colours of the 20, 50 and 200 day averages.
+    rate_of_change_21: "#6a5acd"
+    rate_of_change_63: "#00a383"
+    rate_of_change_252: "#9c2f7f"
+    # Bollinger has the colour of its middle line, the 20-day average. Keltner is dashed.
+    bollinger: "#6a5acd"
+    keltner: "#b0457f"
+    average_true_range: "#191919"
+    historical_volatility_21: "#6a5acd"
+    historical_volatility_252: "#9c2f7f"
+    level_52_weeks: "#5b6b7b"
+    support_and_resistance: "#191919"
+    money_flow_index: "#191919"
+    chaikin_money_flow: "#191919"
+    on_balance_volume: "#191919"
+    accumulation_distribution: "#191919"
+    macd_line: "#191919"
+    macd_signal: "#7a7a7a"

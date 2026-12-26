@@ -9,12 +9,14 @@ idna==3.20
 iniconfig==2.3.1
 korean_lunar_calendar==0.4.0
 lxml==6.2.0
+narwhals==2.31.0
 numpy==2.5.5
 packaging==26.4
 pandas==3.1.1
 pandas_market_calendars==5.7.1
 peewee==4.5.3
 platformdirs==4.14.9
+plotly==7.3.0
 pluggy==1.7.0
 protobuf==7.36.2
 pyarrow==26.0.1

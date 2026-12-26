@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Technical indicators</title>
+<style>
+  :root { --ink: #191919; --secondary-ink: #5f5f5f; --hairline: #dcdcdc; --selected: #ececec; }
+  /* The scroll bar always has its space, so the width of the chart does not depend on the panels shown. */
+  html { overflow-y: scroll; }
+  body { margin: 0; padding: 16px 20px; background: #ffffff; color: var(--ink);
+         font: 14px/1.4 system-ui, "Segoe UI", Arial, sans-serif; }
+  #controls, #layers { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; }
+  #controls > div, #layers > div { display: flex; gap: 4px; align-items: center; }
+  #layers { margin-top: 10px; }
+  #layers > div + div { border-left: 1px solid var(--hairline); padding-left: 20px; }
+  select, button { font: inherit; color: var(--ink); background: #ffffff; border: 1px solid var(--hairline);
+                   border-radius: 4px; padding: 4px 10px; }
+  button { cursor: pointer; }
+  button:hover:enabled { border-color: var(--secondary-ink); }
+  button:disabled { color: #a0a0a0; cursor: default; }
+  button[aria-pressed="true"] { background: var(--selected); border-color: var(--secondary-ink); font-weight: 600; }
+  button.has-choices { background: var(--selected); border-color: var(--secondary-ink); font-weight: 600; }
+  /* A menu: its button, and the list that opens below it, over the chart. */
+  .menu { position: relative; }
+  .menu-list { position: absolute; top: calc(100% + 4px); left: 0; z-index: 10; width: 330px; padding: 6px;
+               background: #ffffff; border: 1px solid var(--secondary-ink); border-radius: 4px;
+               box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12); }
+  .menu-list label { display: flex; gap: 8px; align-items: flex-start; padding: 6px; border-radius: 4px; cursor: pointer; }
+  .menu-list label:hover { background: var(--selected); }
+  .menu-note { padding: 6px 6px 2px; font-size: 12.5px; color: var(--secondary-ink); }
+  .explanation { display: block; font-size: 12.5px; color: var(--secondary-ink); }
+  #performance { margin: 12px 0 8px; font-variant-numeric: tabular-nums; }
+  #performance strong { margin-right: 14px; }
+  .secondary { color: var(--secondary-ink); }
+  /* The labels of each panel sit directly above it: name, then colour, name and value of each line. */
+  .panel-labels { display: flex; flex-wrap: wrap; gap: 0 16px; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #labels-price { padding: 8px 0 4px 64px; border-top: 1px solid var(--hairline); }
+  #labels-dividends, #labels-lines, #labels-ichimoku, #labels-levels { padding: 0 0 4px 64px; }
+  #chart-area { position: relative; }
+  /* The box next to the mouse. It never reacts to the mouse itself. */
+  #value-box { position: fixed; z-index: 5; padding: 6px 10px; pointer-events: none; background: rgba(255, 255, 255, 0.95);
+               border: 1px solid var(--secondary-ink); border-radius: 4px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+               font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #value-box > div { display: flex; justify-content: space-between; gap: 16px; }
+  #chart-area .panel-labels { position: absolute; left: 64px; flex-wrap: nowrap; white-space: nowrap;
+                              transform: translateY(-100%); padding-bottom: 3px; pointer-events: none; }
+  .colour-key { display: inline-block; width: 14px; height: 3px; margin-right: 5px; vertical-align: middle; }
+  .colour-key.filled { width: 9px; height: 11px; }
+  .colour-key.dashed { background: none !important; height: 0; border-top: 2px dashed; }
+  .colour-key.dots { width: 5px; height: 5px; border-radius: 50%; }
+  .colour-key.dotted { width: 0; height: 13px; border-left: 2px dotted; margin-left: 6px; }
+  .panel-labels[hidden] { display: none !important; }
+  /* The height is set by the script: it depends on the panels shown. */
+  #chart { width: 100%; }
+</style>
+</head>
+<body>
+<div id="controls">
+  <div><label for="ticker-selector">Company</label> <select id="ticker-selector"></select></div>
+  <div id="time-frame-buttons" role="group" aria-label="Time frame"></div>
+  <div role="group" aria-label="Move in time">
+    <button id="earlier-button" type="button">&larr; Earlier</button>
+    <button id="later-button" type="button">Later &rarr;</button>
+  </div>
+  <div role="group" aria-label="Price axis">
+    <button id="linear-button" type="button">Linear</button>
+    <button id="logarithmic-button" type="button">Logarithmic</button>
+  </div>
+</div>
+<div id="layers"></div>
+<div id="performance"></div>
+<div id="labels-price" class="panel-labels"></div>
+<div id="labels-lines" class="panel-labels"></div>
+<div id="labels-ichimoku" class="panel-labels"></div>
+<div id="labels-levels" class="panel-labels"></div>
+<div id="labels-dividends" class="panel-labels"></div>
+<div id="chart-area">
+  <div id="chart"></div>
+  <div id="labels-volume" class="panel-labels"></div>
+  <div id="labels-rsi" class="panel-labels"></div>
+  <div id="labels-stochastic" class="panel-labels"></div>
+  <div id="labels-cci" class="panel-labels"></div>
+  <div id="labels-percent_b" class="panel-labels"></div>
+  <div id="labels-roc" class="panel-labels"></div>
+  <div id="labels-atr" class="panel-labels"></div>
+  <div id="labels-historical_volatility" class="panel-labels"></div>
+  <div id="labels-bollinger_width" class="panel-labels"></div>
+  <div id="labels-mfi" class="panel-labels"></div>
+  <div id="labels-chaikin" class="panel-labels"></div>
+  <div id="labels-obv" class="panel-labels"></div>
+  <div id="labels-accumulation_distribution" class="panel-labels"></div>
+  <div id="labels-difference" class="panel-labels"></div>
+  <div id="labels-macd" class="panel-labels"></div>
+  <div id="labels-adx" class="panel-labels"></div>
+</div>
+<div id="value-box" aria-hidden="true" hidden></div>
+<div class="secondary">Drag across the chart to zoom in on dates. Double-click to return to the opening view.</div>
+
+<script>__PLOTLY_LIBRARY__</script>
+<script type="application/json" id="page-settings">__PAGE_SETTINGS__</script>
+__COMPANY_DATA__
+<script>
+__PAGE_SCRIPT__
+</script>
+</body>
+</html>
