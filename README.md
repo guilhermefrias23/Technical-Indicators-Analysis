@@ -7,6 +7,10 @@ standalone Plotly HTML files.
 > This is an analysis project, not investment advice. Signals are observations, not buy or
 > sell calls.
 
+![The chart page showing Apple over one year: candles with the 50 and 200 day averages, volume, RSI and MACD](reports/images/overview.png)
+
+*The chart page: Apple over one year, with moving averages, RSI and MACD. Data as of 24 Dec 2026, source: yfinance.*
+
 ## Status
 
 | Phase | Status |
@@ -36,8 +40,8 @@ exception: the charts also read `data/curated/`, for prices, volume and dividend
 
 ## The chart page
 
-[reports/technical_indicators.html](reports/technical_indicators.html) is one file (about 27 MB). Download
-it and open it in a browser: it needs no internet connection, no Python and no data files.
+[reports/technical_indicators.html](reports/technical_indicators.html) is one file (about 27 MB), too big
+for GitHub to display. Download it and open it in a browser: it needs no internet connection, no Python and no data files.
 
 - **Companies:** Meta, Apple, Amazon, Netflix, Nvidia, Alphabet, Tesla and Ferguson, each with its full
   history. They were chosen by hand and do not represent the market.
@@ -48,6 +52,18 @@ it and open it in a browser: it needs no internet connection, no Python and no d
 - **Point at any day** to see its values.
 - **Known data problems are marked**, from a list edited by hand (`config/known_data_issues.csv`).
   Ferguson is on the page to show it: its data is unreliable before March 2021.
+
+**Bollinger Bands, volatility, support and resistance** (Nvidia, one year). The support line is dashed
+because the price closed below it after it was confirmed:
+
+![Nvidia over one year with Bollinger Bands, support and resistance lines, volume and historical volatility](reports/images/key_levels.png)
+
+**Known data problems** (Ferguson, ten years). The grey areas mark the periods with unreliable data, and
+the returns carry a warning:
+
+![Ferguson over ten years with grey areas over the unreliable periods, a note and a warning next to the returns](reports/images/data_problems.png)
+
+The pictures are a fixed copy of the page; only the HTML file is interactive.
 
 The companies, colours and levels are set in `config/settings.yaml` (section `visualisation`).
 
@@ -130,7 +146,7 @@ Technical Indicators/
 │   └── viz/             # build_chart_page.py: marts + curated -> reports/
 ├── data/                # git-ignored contents (see Data layers)
 ├── tests/
-└── reports/             # the chart page (HTML)
+└── reports/             # the chart page (HTML), and images/ for this file
 ```
 
 ## Indicators
