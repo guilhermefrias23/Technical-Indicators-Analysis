@@ -87,6 +87,8 @@ How the transform would work:
    SW 2024-07-08).
 2. Charts, signals and any backtest ignore the data before that date.
 
+- **Partly decided on 26 Dec 2026** (decision 69 in AGENTS.md): charts mark these periods, from a file
+  edited by the owner, and hide nothing. Ignoring the data in signals or backtests stays open.
 - Benefit: no meaningless signals in the early history of these tickers.
 - To discuss before implementing: where the date lives (for example a column in
   `config/universe.csv`), who sets it, and whether indicators start at that date or are only
@@ -107,5 +109,25 @@ How the transform would work:
 - **Fixed condition:** the basis of the calculations does not change (decision 40 in
   AGENTS.md). The app uses the same indicator functions, always on the full history, and the
   date range only filters what is shown.
+- **Streamlit was considered on 26 Dec 2026** and left for later. It builds the app (page, controls),
+  and still needs a library to draw candlesticks, for example Plotly, so the charts could be reused.
+  A dry run found no conflict with the pinned packages. It sends usage statistics by default, to be
+  switched off. The viewer would need Python and the data, unlike an HTML file.
 - To discuss before implementing: the form of the app, and whether it runs only on the local
   machine.
+
+---
+
+## E5. Watchlist dashboard and indicator states
+
+### Current behaviour (decided)
+- The published page has a header with facts only (decision 71 in AGENTS.md). No labels such as
+  "uptrend" or "above SMA 200" are stored or shown (decision 42).
+
+### Possible evolution (not implemented)
+1. A table with one row per company: last price, % change, data date and indicator states.
+2. Each state follows a written rule.
+
+- Benefit: compares many companies at a glance.
+- To discuss before implementing: the rule of each state; RSI, Stochastic, CCI and %B count as one
+  signal (decisions 43 and 44); OBV and A/D levels are never compared across tickers (decision 36).
