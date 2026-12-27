@@ -131,3 +131,68 @@ How the transform would work:
 - Benefit: compares many companies at a glance.
 - To discuss before implementing: the rule of each state; RSI, Stochastic, CCI and %B count as one
   signal (decisions 43 and 44); OBV and A/D levels are never compared across tickers (decision 36).
+
+---
+
+## E6. Public demo page with made-up prices
+
+### Current behaviour
+- The public repository holds `reports/technical_indicators.html` (the full price history of eight real
+  companies) and three pictures of it (decisions 61 and 92 in AGENTS.md).
+- **Problem found on 27 Dec 2026** (decision 93): Yahoo's terms do not allow its data to be reproduced
+  or redistributed without written permission.
+
+### Possible evolution (planned at the owner's request, not approved, not implemented)
+A demo page with **made-up prices** becomes the public one. The page with real prices stays on the
+owner's machine. Visitors can use every feature, and the repository no longer shares Yahoo's data.
+
+**Rules of the demo**
+1. The same code calculates and draws: only the prices are made up, never the indicators.
+2. The prices are generated from scratch, with a fixed starting number, so every run gives the same
+   page. They are **not** a changed copy of real prices, which could still count as Yahoo's data.
+3. Nobody can mistake it for real data: invented names and tickers, a visible "Made-up prices" line in the
+   header, and the same words in every picture.
+4. Made-up data never enters `data/raw/`, `data/curated/` or `data/marts/`.
+
+**Proposed companies, each one showing something different**
+
+| Invented company | What it shows |
+|---|---|
+| Steady growth | Averages and total return, with regular small dividends |
+| Large swings | RSI, MACD, Bollinger Bands, volatility, broken support |
+| Special dividend | One dividend above 5% of the price, so its amount is written on the chart (decision 72). None of the eight real companies has one |
+| Data problems | An unreliable period, a false price drop and a wrong volume. The real page shows no false drop |
+
+**Steps, one owner "go" each**
+1. **Prices:** a new module generates daily open, high, low, close, adjusted close, volume and dividends on
+   NYSE trading days, over about 12 years. Every row must pass the existing quality checks.
+2. **Indicators:** the made-up prices are written as a small curated layer in `data/demo/` (never committed),
+   and the existing indicator build runs on it. Its functions already accept other folders.
+3. **Page:** `reports/technical_indicators_demo.html`, from the existing template. To change: the source text,
+   the "Made-up prices" line, the note about how the companies were chosen, and a separate list of data
+   problems.
+4. **Real page kept local:** it is written to a folder that Git ignores, so it cannot be committed by mistake.
+5. **README:** new pictures and texts from the demo page.
+6. **Clean the Git history** (below), then make the repository public again.
+
+**Cleaning the Git history** (rewrites GitHub's history and is hard to undo: needs its own approval)
+- Deleting the files is not enough. Commits `0d275e7`, `2be9a45` and `f4408e6` contain real prices, and so
+  does every later commit until the files are removed.
+- Before: repository private, and a complete backup copy outside the project folder.
+- **Option a (recommended): a new GitHub repository** that receives only the cleaned history; the old one
+  is deleted by the owner. Nothing of the old commits remains there. Cost: a new start for stars, forks and issues.
+- **Option b: rewrite the history of the same repository.** Same address, but GitHub can keep old commits
+  reachable by their id until it removes them, which may need a request to its support.
+- After: search every commit for the page, the pictures and real prices, before going public.
+- Copies already downloaded by others cannot be recalled.
+
+- Benefit: all the work can be seen and used, and GitHub Pages becomes possible, because the demo has no
+  redistribution problem.
+- Costs: made-up prices are less attractive than Apple or Nvidia; made-up series look simpler than real ones;
+  one more module to maintain.
+- **Does not solve:** Yahoo's terms also require permission for automated collection, so they concern
+  the yfinance download itself, even for private use.
+- Alternatives: written permission from Yahoo; a data source that allows redistribution (changes decision 2).
+- To decide before implementing: number and names of the companies; option a or b; whether
+  `config/universe.csv` can stay public (it holds index members and GICS sectors, whose terms were not
+  checked); whether to use GitHub Pages.

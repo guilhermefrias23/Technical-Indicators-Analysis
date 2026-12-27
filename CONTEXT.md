@@ -657,7 +657,7 @@ Transform run `20261210T121921Z` on snapshot `20261210` (about 2 minutes): [Cert
 # 3. INDICATORS (CURATED TO MARTS)
 
 **Status: DONE and verified on two snapshots, `20261210` and `20261225` (25 Dec 2026).** [Certain]
-**Next phase: visualisation (marts to `reports/`), theory first.**
+**Next phase: section 4 (Visualisation), DONE on 26 Dec 2026.**
 
 ## 3.1 Summary
 
@@ -866,3 +866,173 @@ Final run `20261225T131912Z` on snapshot `20261225`, about 1 minute. [Certain]
 - Open items (AGENTS.md section 10): scheduling (deferred); house-cleaning (later).
 - **Next phase: VISUALISATION** (marts to `reports/`). Start with theory; the first topic is the
   price basis of the charts (3.9). No parameters or code before the owner agrees and says "go".
+
+---
+
+# 4. VISUALISATION (MARTS TO `reports/`)
+
+**Status: DONE and verified on snapshot `20261225` (26 Dec 2026).** [Certain]
+**Open after closing: the page contains Yahoo's prices and the repository is public (4.9).**
+
+## 4.1 Summary
+
+- `src/viz/build_chart_page.py` builds **one HTML file**, `reports/technical_indicators.html` (26.9 MB),
+  with eight companies and their full history: AAPL, META, AMZN, NFLX, NVDA, GOOGL, TSLA and FERG.
+  It opens without internet, Python or data files.
+- **Theory first:** price scale, axis, panels, reference lines, extreme values, Ichimoku, data problems,
+  levels, header and dividends were agreed (decisions 56 to 74) before any code. The build then followed
+  the five steps of decision 73, with many adjustments requested by the owner after seeing the page.
+- **Opens clean** (price and volume, 10 years). Every indicator is turned on with a button or in one of
+  five menus: Direction, Speed, Size of moves, Volume, Key levels.
+- **Reacts to the dates on screen:** axes refit, total and price return are recalculated. Indicator values
+  are only read, never calculated in the browser (decision 40).
+- Known data problems are marked from a list edited by the owner (`config/known_data_issues.csv`).
+- No signals, labels or scores on the page.
+
+## 4.2 Timeline
+
+| When | What |
+|---|---|
+| 26 Dec 2026 | Theory agreed (decisions 56 to 74). Commit `d07b8e6` (18:57 UTC). |
+| 26 Dec 2026 | **Step 1** (data) and **step 2** (first page). Owner requests: labels next to each panel, blue and orange, dates under every panel, layers, dividends as lines, five menus (75 to 81). |
+| 26 Dec 2026 | **Step 3**, menu by menu: Direction, Speed, Size of moves, Volume, Key levels (82 to 89). Mouse bug found by the owner and corrected (85); box next to the mouse (86). Commit `0d275e7` (23:29 UTC), with steps 1 to 3 complete. |
+| 26 Dec 2026 | **Step 4** (known data problems, 90) and **step 5** (header, notes, README, final check, 91). Commit `2be9a45` (23:52 UTC). |
+| 26 Dec 2026, 23:56 UTC | Pictures in the README (92), commit `f4408e6`, pushed. |
+| 27 Dec 2026 | Yahoo's terms read (93). Demo page planned (`EVOLUTIONS.md` E6). |
+
+## 4.3 Environment changes
+
+| Item | Value |
+|---|---|
+| New packages | `plotly`, and `narwhals`, which it needs |
+| `requirements.txt` | 38 pinned packages |
+
+```powershell
+.venv/Scripts/python.exe -m src.viz.build_chart_page
+.venv/Scripts/python.exe -m pytest tests
+```
+
+## 4.4 Folder structure (changes only)
+
+```
+config/known_data_issues.csv   # known data problems, edited by the owner (14 rows)
+src/viz/
+├── chart_data.py              # one company's values on the scale of the chart
+├── known_data_issues.py       # reads and checks the list of data problems
+├── build_chart_page.py        # writes the page
+├── page_template.html         # structure and style of the page
+└── page_script.js             # everything that happens in the browser
+reports/
+├── technical_indicators.html  # the page
+└── images/                    # three pictures for the README
+tests/                         # test_chart_data, test_build_chart_page, test_known_data_issues
+```
+
+## 4.5 Design
+
+- **Price scale:** quoted, split-adjusted prices. Dividend-adjusted lines are divided by the adjustment
+  factor of the day where they are drawn, for display only (56). Stored values do not change.
+- **Reads curated and marts,** and stops if the marts were not built from the current curated layer.
+- **Horizontal axis:** the position of a day in the company's own list of days, so days without trading
+  take no space (75). Only the days on screen are drawn, which keeps the page fast.
+- **Price:** a line on long views, candles when each day has at least 3 pixels (64, 75).
+- **Vertical axes** fit what is shown and never cut a value; RSI, Stochastic, MFI and ADX stay at 0 to 100 (67).
+- **Colours:** blue and orange instead of green and red, checked with a colour-blindness tool within each
+  group of lines (74, 76). The colour of an average tells its length; dashes mark an EMA (82).
+- **Ichimoku:** the cloud continues 26 NYSE trading days after the last price, lighter and with a note (68).
+- **Support and resistance:** as known on the last day on screen, never using later data (70, 89).
+- **Mouse:** the day comes from the position of the mouse; every panel has at least one line that reacts (85).
+- **Values in the file** have 6 significant digits, for display only.
+
+## 4.6 Run results (evidence)
+
+| What | Result |
+|---|---|
+| Page | 26.9 MB, 8 companies, snapshot `20261225` (last session 2026-12-24) |
+| Tests | 174 pass (148 at the end of phase 3) |
+| Slowest view measured | About 2.6 seconds: AAPL, 46 years, every indicator then built turned on (Volume step) |
+| Pictures | 3 files, about 0.8 MB |
+
+## 4.7 How the page was verified
+
+Python tests cannot check what the browser does, so the page was also checked in a browser. The checking
+scripts were temporary and are not in the repository. [Certain]
+
+- **Values:** prices, volume and every indicator in the file compared with the stored tables for all 8
+  companies: equal within the 6 digits kept. The 3,053 swing points and the 26 future days also match.
+- **Final check:** 440 views (company, 1 or 10 years, scale, indicators), with nothing cut or missing, and 102
+  mouse positions, all on the right day. Nothing is loaded from the internet.
+- **Support and resistance:** level, date and "broken" state recalculated separately on 28,472 days: equal.
+- **Known data problems:** all 14 rows checked on a temporary page with their 13 companies (182 views, 910
+  mouse positions).
+- **README pictures:** opened on GitHub without signing in; all three load.
+
+## 4.8 Decisions taken in this phase
+
+(Full text, with reasons: AGENTS.md section 4.)
+
+| # | Decision | Rejected alternatives |
+|---|---|---|
+| 56, 57 | Quoted price scale; MACD and ATR in %; total and price return side by side | Dividend-adjusted scale; mixing both |
+| 58 to 60 | Linear axis with a log button; opens on 10 years; standalone HTML that reacts to the zoom | Log by default; Streamlit for now |
+| 61, 62, 69 | One file with eight companies; FERG added to show bad data | One file per ticker; all 501 tickers |
+| 63, 64, 78 | Panels and layers; the page opens with price and volume only | Four or six panels at the start |
+| 65 to 67 | Reference lines without words such as "overbought"; no value is ever cut | Hiding or cutting extremes |
+| 68, 70 | Ichimoku future days; support and resistance on the last day on screen | Stopping the cloud today; full stepped history |
+| 71, 91 | Header and notes with facts only | A dashboard (`EVOLUTIONS.md` E5) |
+| 72, 79 | Dividends as a layer of dotted lines; amount written from 5% of the price | Always visible marks |
+| 73 to 75 | Build plan, colours, first page | Green and red |
+| 76, 77 | Blue and orange in RSI and MACD; dates under every panel | Green and red |
+| 80, 81 | Button groups and five menus | 22 visible buttons |
+| 82, 83, 87 to 89 | How each group is drawn | See AGENTS.md |
+| 84 | RSI, Stochastic, CCI and %B can be shown together, with the same background | One shared panel |
+| 85, 86 | Pointing works in every panel; box next to the mouse | Trusting the points Plotly reports |
+| 90 | Known data problems marked, always visible | A layer that can be turned off |
+| 92 | Pictures in the README | Showing the HTML on GitHub (not possible) |
+| 93 | Yahoo's terms: finding recorded, way forward open | |
+
+## 4.9 Accepted risks and known limitations
+
+- **NOT accepted, open:** Yahoo's terms do not allow redistribution without permission. The page and the
+  pictures are in a public repository, in commits `0d275e7`, `2be9a45` and `f4408e6`. Plan: `EVOLUTIONS.md` E6.
+- **Indicators just after an unreliable period** still use its prices (the SMA 200 for 200 days). The page
+  does not say so.
+- **Many lines at once are hard to read:** averages with Ichimoku, or any band over 10 years.
+- **Four coloured panels that agree look like strong evidence, but are one signal** (43, 44). The menu says so.
+- **An unexpected market closure** can move the future part of the cloud by a day until the next run (68).
+- **The README pictures are a fixed copy.** The build does not update them.
+- **"No mark" means no known problem,** not verified clean. NVDA's rise of 31.5% on 23 Nov 2026 has high volume
+  and looks real, but its reason was not confirmed.
+
+## 4.10 Corrections and clarifications (do NOT reintroduce)
+
+| # | Wrong / old state | Correct state | Why |
+|---|---|---|---|
+| C29 | The day under the mouse was taken from the points Plotly reports | Taken from the position of the mouse (85) | On candles, the price panel always showed the last day. **Found by the owner** |
+| C30 | A panel made only of coloured areas, or without any value on screen, did not react to the mouse | Every panel has an invisible line that reacts | Areas and candles do not count for the mouse. Check it whenever a panel is added |
+| C31 | "The charts cannot show levels and adjusted averages on one scale" (3.9) | Solved by decision 56 | The adjusted lines are converted for display |
+| C32 | "The page can be published, the owner accepts that the prices become public" (62f) | Yahoo's terms do not allow it without permission (93) | The terms were read only after publishing. Read the terms of a source **before** sharing its data |
+
+## 4.11 Files changed or created in this phase
+
+| File | Change |
+|---|---|
+| `src/viz/` (3 modules, template, script) | Created; `.gitkeep` removed |
+| `config/known_data_issues.csv` | Created |
+| `config/settings.yaml` | Section `visualisation` added |
+| `src/common/paths.py` | Reports folder and list of data problems added |
+| `reports/technical_indicators.html`, `reports/images/` | Created |
+| `tests/` | `test_chart_data.py`, `test_build_chart_page.py`, `test_known_data_issues.py` |
+| `requirements.txt` | `plotly` and `narwhals` added |
+| `AGENTS.md` | Decisions 56 to 93; sections 3, 6, 9, 10 and 11 updated |
+| `EVOLUTIONS.md` | Entries E5 (dashboard) and E6 (demo page); notes in E3 and E4 |
+| `README.md` | Chart page section, pictures, current state |
+
+## 4.12 Where we stopped
+
+- Visualisation: **finished, verified, documented.** The page shows snapshot `20261225`.
+- **Most urgent:** decide what to do with Yahoo's prices in the public repository (4.9, `EVOLUTIONS.md` E6).
+  Until then, making the repository private was recommended to the owner.
+- Still to confirm by the owner: point (e) of decision 75.
+- Open items (AGENTS.md section 10): scheduling (deferred); house-cleaning (later).
+- **Next phase: not decided.** Ideas are in `EVOLUTIONS.md`.

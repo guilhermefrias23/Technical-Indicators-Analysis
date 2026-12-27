@@ -227,6 +227,7 @@ These are settled. Do not re-propose the rejected alternatives unless I ask.
 | 90 | **Known data problems are marked (build step 4, implements decision 69).** (a) `config/known_data_issues.csv` has 14 rows: 5 unreliable periods (FERG, HUBB, AIG, AMCR, SW), 4 false price drops (JCI, EXPE, TMUS, VTR), 4 wrong volumes before a spin-off (DD, WDC, FDX, HON), and FERG's very low volume from 2021-03-08 to 2022-02-28 (owner choice). (b) Three types: `unreliable_period` (grey area on every panel), `false_price_drop` (vertical line on every panel, named on the price panel), `unreliable_volume` (grey area on volume, MFI, Chaikin, OBV and Accumulation/Distribution only). (c) An empty `start_date` means since the first price; both date formats are accepted (decision 25). (d) The page build stops, with the line number, if a ticker, type, date or note is wrong. (e) The marks are always visible, also in the clean view; the note is above the chart and the value box names the problem. (f) A warning next to the returns appears when the dates include an unreliable period, or start before a false drop. (g) The page says that no mark means no known problem, not verified clean | A layer that can be turned off (a warning is easily missed); marking AAPL's 28 days with high = low before November 1985 | Checked with a test page of all 13 companies in the list (not in the project), and on the published page: only FERG has marks. **Known limit:** indicators just after an unreliable period still use its prices (the SMA 200 for 200 days) |
 | 91 | **Header and notes (build step 5, implements decision 71).** (a) First row of the page: company name, ticker, last close in USD, and the change since the previous session (amount and %, no colour). Below it: "As of <date> (closing prices), source: yfinance. Analysis only, not investment advice." (b) The header always describes the last day with prices, whatever the dates on screen; total and price return stay in their own row, for the dates on screen. (c) If the last day is an ex-dividend date, the header gives the dividend that lowered the price. (d) "About this page", below the chart, has five notes: not investment advice, companies chosen by hand, where the indicators are, how prices are adjusted, and what a missing mark means | Green and red for the change (decision 74) | Final check on all 8 companies: every kind of value equal to the stored tables, nothing cut in 440 views, nothing loaded from the internet |
 | 92 | **Pictures of the page in the README** (owner request: GitHub cannot display the 27 MB file). Three PNG files in `reports/images/`, taken from the real page: `overview` (AAPL, 1 year: moving averages, RSI, MACD), `key_levels` (NVDA, 1 year: Bollinger, support and resistance, volatility), `data_problems` (FERG, 10 years). They are a fixed copy: the build does not update them, so they are taken again when the page changes visibly, and their data date is on each picture | Showing the HTML itself in the README (GitHub does not run scripts there) | About 0.8 MB in total |
+| 93 | **Yahoo's terms on sharing data (read on 27 Dec 2026): finding recorded, way forward NOT decided.** (a) Yahoo's Terms of Service (updated 11 Dec 2026) and its help page on data providers do not allow its data to be reproduced or redistributed without written permission; this is not limited to commercial use. (b) So `reports/technical_indicators.html` should not be public; the README pictures are a grey area. (c) The terms also require permission for automated collection, which concerns yfinance itself, even for private use. (d) Until the owner decides, do not publish more of Yahoo's data (no GitHub Pages, no new companies). (e) Plan of a demo page with made-up prices: `EVOLUTIONS.md` E6. A reading of public pages, not legal advice | | Point (f) of decision 62 was agreed before the terms were read |
 
 ---
 
@@ -468,6 +469,8 @@ Rules in `config/quality_rules.yaml` (decisions 17 to 20).
    `20261210` re-extracted with 501 tickers.
 8. ~~Price-less corporate-action rows~~: decided A (decision 27). HUBB 1977-08-08 (a split
    with no prices) stays in quarantine; its split is not in `fact_corporate_actions`.
+9. **Yahoo's prices are in a public repository** (decision 93): the owner decides between the demo page
+   (`EVOLUTIONS.md` E6), removing the data, or asking Yahoo for permission.
 
 ## 11. Where we stopped
 
@@ -478,12 +481,11 @@ The details of each phase (steps, run results, checks, corrections) are in CONTE
 | 1. Raw extraction | DONE (29 Nov 2026) | CONTEXT.md section 1 |
 | 2. Quality and curated data | DONE (10 Dec 2026) | CONTEXT.md section 2 |
 | 3. Indicators (curated to marts) | DONE (25 Dec 2026), all seven steps of decision 47 | CONTEXT.md section 3 |
-| 4. Visualisation (marts to `reports/`) | Theory agreed (decisions 56 to 74). All five build steps done (26 Dec 2026, decisions 75 to 91). CONTEXT.md not updated yet | |
+| 4. Visualisation (marts to `reports/`) | DONE (26 Dec 2026), all five steps of decision 73 | CONTEXT.md section 4 |
 
 **Current state of the marts:** built from snapshot `20261225` (last session 2026-12-24); 48
 indicator columns for 501 tickers, 4,393,202 rows per daily table, 274,992 swing points, 1.87 GB.
 174 pytest tests pass.
 
-**Next:** the owner reviews the page and says when phase 4 is closed; CONTEXT.md is updated then, when the
-owner asks. Still to confirm: point (e) of decision 75. To read before sharing the page: Yahoo's terms on
-redistribution (decision 62).
+**Next:** the owner decides on open item 9 (Yahoo's prices in the public repository). No new phase is
+decided. Still to confirm: point (e) of decision 75.
